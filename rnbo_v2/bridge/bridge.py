@@ -10,9 +10,15 @@ Every trajectory value is sent as an OSC float to <prefix>/<name>, e.g.
 address as is; the Max patch on the Mac listens to the same addresses
 (pasco_v2.maxpat, [udpreceive 7410]).
 
+The composition chosen in settings.json ("composition": "cristal", ...) picks
+the file of each of the patch's four slots (see composition.py). On the Pi the
+bridge sets the runner's data refs (/rnbo/inst/0/data_refs/slot_bed ...) and
+checks them every few seconds over OSCQuery, so a runner that restarts gets its
+sounds back. Each slot's gain and pan go out as <slot>_gain and <slot>_pan.
+
 The interactions chosen in settings.json ("interactions": "base", "complet"
 or amounts) are sent as x_interval, x_filter, x_mirror, x_handover during the
-first seconds only, so they can still be tried from the runner's web page;
+first seconds only (and again whenever the runner reloads the sounds), so they can still be tried from the runner's web page;
 to keep a choice, write it in settings.json.
 
 Serial rows come from the multirémine firmware: 12 tab-separated integers per
@@ -26,6 +32,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import urllib.parse
+import urllib.request
 import os
 import socket
 import struct
@@ -34,6 +42,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import composition  # noqa: E402
 import interactions  # noqa: E402
 from sim import SCENARIO_LENGTH, frame, scenario_hands  # noqa: E402
 from trajectory import STATES, Settings, Trajectory  # noqa: E402
@@ -48,7 +57,9 @@ def _osc_string(s: str) -> bytes:
     return b + b"\0" * (-len(b) % 4)
 
 
-def osc_message(address: str, value: float) -> bytes:
+def osc_message(address: str, value: float | str) -> bytes:
+    if isinstance(value, str):
+        return _osc_string(address) + _osc_string(",s") + _osc_string(value)
     return _osc_string(address) + _osc_string(",f") + struct.pack(">f", float(value))
 
 
@@ -69,6 +80,62 @@ class OscOut:
             if full or abs(v - self.last.get(k, 1e9)) >= min_change:
                 self.sock.sendto(osc_message(f"{self.prefix}/{k}", v), self.addr)
                 self.last[k] = v
+
+    def send_str(self, address: str, value: str):
+        self.sock.sendto(osc_message(address, value), self.addr)
+
+
+class DataRefs:
+    """Keeps the patch's slot buffers on the composition's files.
+
+    With an OSCQuery port (the runner on the Pi) it reads each data ref every
+    `every` seconds and sets only those that differ, so a sound is loaded once
+    and reloaded only if the runner lost it. Without one (Max) it sends once.
+    Returns True from keep() when it (re)loaded something.
+    """
+
+    def __init__(self, sock_out: "OscOut", refs: dict[str, str], prefix: str,
+                 query_port: int | None = None, every: float = 5.0):
+        self.out, self.refs, self.prefix = sock_out, refs, prefix.rstrip("/")
+        self.query_port, self.every = query_port, every
+        self.next = 0.0
+        self.sent_once = False
+
+    def _current(self, name: str) -> str | None:
+        url = f"http://127.0.0.1:{self.query_port}{self.prefix}/{urllib.parse.quote(name)}"
+        try:
+            with urllib.request.urlopen(url, timeout=0.5) as r:
+                v = json.load(r).get("VALUE")
+        except (OSError, ValueError):
+            return None  # no instance loaded yet
+        return v[0] if isinstance(v, list) else v
+
+    @staticmethod
+    def same(current: str | None, wanted: str) -> bool:
+        # The runner shows a file under its datafiles folder by its name only.
+        return bool(current) and (current == wanted or wanted.endswith("/" + current))
+
+    def keep(self, now: float) -> bool:
+        if now < self.next:
+            return False
+        self.next = now + self.every
+        if self.query_port is None:
+            if self.sent_once:
+                return False
+            self.sent_once = True
+            todo = list(self.refs)
+        else:
+            todo = []
+            for name, wanted in self.refs.items():
+                cur = self._current(name)
+                if cur is None:
+                    return False  # no instance (or no such buffer): try again later
+                if not self.same(cur, wanted):
+                    todo.append(name)
+        for name in todo:
+            self.out.send_str(f"{self.prefix}/{name}", self.refs[name])
+            print(f"bridge: {name} <- {self.refs[name]}", file=sys.stderr)
+        return bool(todo)
 
 
 # -- serial -------------------------------------------------------------------
@@ -125,6 +192,7 @@ def main(argv=None):
     p.add_argument("--print", action="store_true", help="print the values, ~5 times a second")
     p.add_argument("--once", action="store_true", help="--sim: play the scenario once")
     p.add_argument("--interactions", help="preset name, overrides settings.json (e.g. base)")
+    p.add_argument("--composition", help="composition name, overrides settings.json (e.g. souffle)")
     args = p.parse_args(argv)
 
     settings, raw = load_settings(args.settings)
@@ -137,7 +205,15 @@ def main(argv=None):
     out = OscOut(host, port, osc.get("prefix", "/rnbo/inst/0/params"))
     choice = args.interactions if args.interactions else raw.get("interactions")
     amounts = interactions.resolve(choice, raw.get("interaction_presets"))
-    static = interactions.as_params(amounts)
+    plan = composition.slot_plan(raw, args.composition)
+    static = interactions.as_params(amounts) | composition.as_params(plan)
+    prefix = osc.get("prefix", "/rnbo/inst/0/params")
+    refs_prefix = prefix.rsplit("/", 1)[0] + "/data_refs"
+    if args.pi:
+        root, qport = osc.get("pi_datafiles_root", "pasco_v2"), osc.get("pi_query_port", 5678)
+    else:
+        root, qport = composition.local_loops_dir(HERE), None
+    keeper = DataRefs(out, composition.data_refs(plan, root), refs_prefix, qport)
 
     tr = Trajectory(settings)
     rows = serial_rows(args.serial, settings.num_zones) if args.serial \
@@ -145,12 +221,16 @@ def main(argv=None):
     print(f"bridge: {'serial ' + args.serial if args.serial else 'sim ' + args.sim}"
           f" -> osc {host}:{port}", file=sys.stderr)
     print("bridge: interactions " + ", ".join(f"{k} {v:g}" for k, v in amounts.items()), file=sys.stderr)
+    print(f"bridge: composition {plan['composition']}", file=sys.stderr)
     last_print = 0.0
     t_start = None
     for now, row in rows:
         t_start = now if t_start is None else t_start
+        if keeper.keep(now):
+            t_start = now  # sounds (re)loaded: send the slot gains and interactions again
         params = tr.update(row, now)
-        # The interaction amounts go out with the first full sends (3 s), then never again.
+        # Interactions, gains and pans go out with the first full sends (3 s), then
+        # again only after a reload.
         out.send(params | static if now - t_start < 3.0 else params, now)
         if args.print and now - last_print > 0.2:
             last_print = now

@@ -101,6 +101,9 @@ def main(names: list[str]):
             b, a = seam_report(x), seam_report(loop)
             print(f"  {layer['file'][:46]:46s} saut {b[0]:+6.1f} -> {a[0]:+5.1f} dB | spectre {b[1]:5.1f} -> {a[1]:5.1f} dB"
                   f" | marche {b[2]:6.1f} -> {a[2]:4.1f} x")
+            # Every loop at -20 dBFS RMS, like the offline renders, so the patch's slot
+            # gains (gain_db) mean the same thing there as here. Float: no clipping.
+            loop = loop * (10 ** (-20 / 20) / (np.sqrt(np.mean(loop ** 2)) + 1e-12))
             sf.write(os.path.join(out_dir, os.path.basename(layer["file"]).strip()), loop.astype(np.float32), SR,
                      subtype="FLOAT")
 

@@ -48,7 +48,7 @@ class BridgeSendsChoicesAtStartOnly(unittest.TestCase):
     def test_static_params_only_in_first_seconds(self):
         import bridge
 
-        sent = []
+        sent, strs = [], []
 
         class FakeOut:
             def __init__(self, *a):
@@ -56,6 +56,9 @@ class BridgeSendsChoicesAtStartOnly(unittest.TestCase):
 
             def send(self, params, now):
                 sent.append((now, set(params)))
+
+            def send_str(self, address, value):
+                strs.append((address, value))
 
         rows = ((t / 60.0, [0] * 12) for t in range(int(6 * 60)))
         orig_out, orig_sim = bridge.OscOut, bridge.sim_rows
@@ -67,8 +70,11 @@ class BridgeSendsChoicesAtStartOnly(unittest.TestCase):
             bridge.OscOut, bridge.sim_rows = orig_out, orig_sim
         early = [k for t, k in sent if t < 2.9]
         late = [k for t, k in sent if t > 3.1]
-        self.assertTrue(all("x_mirror" in k for k in early))
+        self.assertTrue(all("x_mirror" in k and "patte1_gain" in k for k in early))
         self.assertTrue(late and all("x_mirror" not in k for k in late))
+        # Max (no OSCQuery): each slot's file goes out once, at start.
+        self.assertEqual(sorted(a.rsplit("/", 1)[1] for a, _ in strs),
+                         ["slot_accent", "slot_bed", "slot_patte1", "slot_patte2"])
 
 
 try:
@@ -99,3 +105,61 @@ class SeamlessLoops(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Compositions(unittest.TestCase):
+    """Each composition fills the patch's four slots; changing it needs no re-export."""
+
+    def setUp(self):
+        import composition
+        self.c = composition
+        with open(SETTINGS) as f:
+            self.s = json.load(f)
+
+    def test_every_composition_fits_the_four_slots(self):
+        for name in self.s["compositions"]:
+            plan = self.c.slot_plan(self.s, name)
+            self.assertEqual(set(plan["slots"]), set(self.c.SLOTS))
+            self.assertIsNotNone(plan["slots"]["patte1"], name)
+            self.assertIsNotNone(plan["slots"]["patte2"], name)
+
+    def test_empty_slot_is_silent_and_not_loaded(self):
+        plan = self.c.slot_plan(self.s, "pasco1")
+        self.assertEqual(self.c.as_params(plan)["bed_gain"], 0.0)
+        self.assertNotIn("slot_bed", self.c.data_refs(plan, "pasco_v2"))
+
+    def test_files_are_the_loops_by_name(self):
+        plan = self.c.slot_plan(self.s, "souffle")
+        refs = self.c.data_refs(plan, "pasco_v2")
+        self.assertTrue(refs["slot_bed"].startswith("pasco_v2/souffle/WAYNE-"))
+        self.assertNotIn("TO COMBINE", refs["slot_bed"])  # sub-folders dropped, like tools/loops.py
+
+    def test_gain_db_becomes_linear(self):
+        p = self.c.as_params(self.c.slot_plan(self.s, "cristal"))
+        self.assertAlmostEqual(p["bed_gain"], 10 ** (-4 / 20), places=3)
+
+    def test_unknown_composition_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.c.slot_plan(self.s, "nope")
+
+
+class DataRefsKeeper(unittest.TestCase):
+    def test_runner_shows_datafiles_by_name(self):
+        import bridge
+        self.assertTrue(bridge.DataRefs.same("a.wav", "pasco_v2/cristal/a.wav"))
+        self.assertTrue(bridge.DataRefs.same("/abs/a.wav", "/abs/a.wav"))
+        self.assertFalse(bridge.DataRefs.same("", "pasco_v2/cristal/a.wav"))
+        self.assertFalse(bridge.DataRefs.same("b.wav", "pasco_v2/cristal/a.wav"))
+
+    def test_without_oscquery_sends_once(self):
+        import bridge
+        sent = []
+
+        class Out:
+            def send_str(self, a, v):
+                sent.append((a, v))
+
+        k = bridge.DataRefs(Out(), {"slot_bed": "/x/bed.wav"}, "/rnbo/inst/0/data_refs")
+        self.assertTrue(k.keep(0.0))
+        self.assertFalse(k.keep(100.0))
+        self.assertEqual(sent, [("/rnbo/inst/0/data_refs/slot_bed", "/x/bed.wav")])

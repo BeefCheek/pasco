@@ -186,6 +186,8 @@
     "prefix": "/rnbo/inst/0/params",
     "max_host": "127.0.0.1",
     "max_port": 7410,
-    "pi_port": 1234
+    "pi_port": 1234,
+    "pi_datafiles_root": "pasco_v2",
+    "pi_query_port": 5678
   }
 }
