@@ -1,0 +1,15 @@
+[Unit]
+Description=pasco v2 bridge: MPR121 -> trajectories -> RNBO runner
+After=rnbooscquery.service network-online.target
+Wants=rnbooscquery.service
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/pasco_v2/rnbo_v2
+ExecStartPre=/bin/sleep 5
+ExecStart=/usr/bin/python3 /home/pi/pasco_v2/rnbo_v2/bridge/bridge.py --mpr121 --pi
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

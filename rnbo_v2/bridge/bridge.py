@@ -2,7 +2,8 @@
 bridge.py — multirémine (or a fake hand) -> trajectories -> RNBO parameters.
 
     python3 bridge.py --sim tour                      # fake hand, to Max on this Mac
-    python3 bridge.py --serial /dev/ttyACM0 --pi      # the board, to the runner on the Pi
+    python3 bridge.py --serial /dev/ttyACM0 --pi      # the multirémine, to the runner on the Pi
+    python3 bridge.py --mpr121 --pi                   # an MPR121 on I2C bus 1 (see mpr121.py)
     python3 bridge.py --sim sweep --print             # just look at the numbers
 
 Every trajectory value is sent as an OSC float to <prefix>/<name>, e.g.
@@ -185,6 +186,9 @@ def main(argv=None):
     src = p.add_mutually_exclusive_group(required=True)
     src.add_argument("--serial", help="board serial device, e.g. /dev/ttyACM0")
     src.add_argument("--sim", choices=sorted(SCENARIO_LENGTH), help="fake hand scenario")
+    src.add_argument("--mpr121", action="store_true", help="MPR121 on I2C (--i2c-bus, --i2c-address)")
+    p.add_argument("--i2c-bus", type=int, default=1)
+    p.add_argument("--i2c-address", type=lambda v: int(v, 0), default=0x5A)
     p.add_argument("--settings", default=DEFAULT_SETTINGS)
     p.add_argument("--pi", action="store_true", help="send to the RNBO runner on this Pi")
     p.add_argument("--host", help="OSC host (default: settings osc.max_host)")
@@ -216,9 +220,15 @@ def main(argv=None):
     keeper = DataRefs(out, composition.data_refs(plan, root), refs_prefix, qport)
 
     tr = Trajectory(settings)
-    rows = serial_rows(args.serial, settings.num_zones) if args.serial \
-        else sim_rows(args.sim, settings, loop=not args.once)
-    print(f"bridge: {'serial ' + args.serial if args.serial else 'sim ' + args.sim}"
+    if args.serial:
+        rows, what = serial_rows(args.serial, settings.num_zones), "serial " + args.serial
+    elif args.mpr121:
+        from mpr121 import mpr121_rows
+        rows = mpr121_rows(settings.num_zones, args.i2c_bus, args.i2c_address)
+        what = f"mpr121 i2c-{args.i2c_bus} 0x{args.i2c_address:02x} (keep hands away for 1 s)"
+    else:
+        rows, what = sim_rows(args.sim, settings, loop=not args.once), "sim " + args.sim
+    print(f"bridge: {what}"
           f" -> osc {host}:{port}", file=sys.stderr)
     print("bridge: interactions " + ", ".join(f"{k} {v:g}" for k, v in amounts.items()), file=sys.stderr)
     print(f"bridge: composition {plan['composition']}", file=sys.stderr)

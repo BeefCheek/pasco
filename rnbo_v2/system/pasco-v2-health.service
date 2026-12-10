@@ -1,0 +1,12 @@
+[Unit]
+Description=pasco v2 health: restarts RNBO if it stops, reconnects Wi-Fi, logs
+After=rnbooscquery.service network-online.target
+
+[Service]
+User=pi
+ExecStart=/usr/bin/python3 /home/pi/pasco_v2/rnbo_v2/bridge/health.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

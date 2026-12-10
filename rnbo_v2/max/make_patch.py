@@ -9,7 +9,8 @@ the trajectories, a resonant low-pass per layer, a feedback echo, a reverb,
 then the silence gate (exact zeros when nobody is near) and a soft clip.
 
 Everything the bridge sends is a param: the trajectories (g1_presence ...),
-the interactions (x_interval ...), each slot's gain and pan, and master.
+the interactions (x_interval ...), each slot's gain and pan, master, and the
+IR remote's master_volume (0..1, default 0.8) and mute.
 The files themselves are data refs, so changing the composition or a sound
 never needs a re-export; only a change here does.
 
@@ -39,6 +40,8 @@ PARAMS = (
     + [(f"{s}_{k}", 1.0 if k == "gain" else 0.5, 0.0, 2.0 if k == "gain" else 1.0)
        for s in SLOTS for k in ("gain", "pan")]
     + [("master", 1.0, 0.0, 4.0)]
+    # The IR remote (ir_volume.py) sends these two, as for the other sculptures.
+    + [("master_volume", 0.8, 0.0, 1.0), ("mute", 0.0, 0.0, 1.0)]
 )
 
 
@@ -288,8 +291,11 @@ FX = """
     mxr2 = mxr1; mxr1 = mr; myr2 = myr1; myr1 = orr;
     sgate = sgate + (gate - sgate) * k_gate;
     if (gate <= 0) { sgate = 0; }
-    let fl = tanh(ol * sgate * 0.9) / 0.9 * master;
-    let fr2 = tanh(orr * sgate * 0.9) / 0.9 * master;
+    // remote volume: squared for a natural feel, 50 ms glide; mute glides to exactly 0
+    svol = svol + ((master_volume * master_volume * (1 - mute)) - svol) * k_vol;
+    if (mute > 0.5) { if (svol < 0.0001) { svol = 0; } }
+    let fl = tanh(ol * sgate * 0.9) / 0.9 * master * svol;
+    let fr2 = tanh(orr * sgate * 0.9) / 0.9 * master * svol;
     out1 = fl;
     out2 = fr2;
     out3 = gate;
@@ -325,7 +331,8 @@ def code() -> str:
     lines += ["@state mb0 = 0;", "@state mb1 = 0;", "@state ma1 = 0;", "@state ma2 = 0;",
               "@state rg0 = 0;", "@state rg1 = 0;", "@state rg2 = 0;", "@state rg3 = 0;",
               "@state k_smp = 0;", "@state k_blk = 0;", "@state k_fol = 0;", "@state k_ivl = 0;",
-              "@state k_damp = 0;", "@state k_rdamp = 0;", "@state k_gate = 0;", ""]
+              "@state k_damp = 0;", "@state k_rdamp = 0;", "@state k_gate = 0;",
+              "@state k_vol = 0;", "@state svol = 0.64;", ""]
     for n, (name, *_rest) in enumerate(PARAMS):
         lines.append(f"let {name} = in{n + 1};")
     lines += ["let sr = samplerate();", "",
@@ -338,6 +345,7 @@ def code() -> str:
               "    k_damp = 1 - exp(-6.283185307 * 3500 / sr);",
               "    k_rdamp = 1 - exp(-6.283185307 * 5000 / sr);",
               "    k_gate = 1 - exp(-1 / (0.005 * sr));",
+              "    k_vol = 1 - exp(-1 / (0.05 * sr));",
               "    rg0 = pow(10, -3 * 2473 / (sr * 5)); rg1 = pow(10, -3 * 3119 / (sr * 5));",
               "    rg2 = pow(10, -3 * 3767 / (sr * 5)); rg3 = pow(10, -3 * 3989 / (sr * 5));",
               "    {",

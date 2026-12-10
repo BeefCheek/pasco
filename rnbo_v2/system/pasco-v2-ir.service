@@ -1,0 +1,15 @@
+[Unit]
+Description=pasco v2 IR remote volume (ir_volume.py from sculptures_zoe, without its app)
+After=rnbooscquery.service
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/sculptures_zoe
+Environment=PYTHONPATH=/home/pi/sculptures_zoe
+ExecStart=/home/pi/sculptures_zoe/venv/bin/python -m raspberry_pi.ir_volume
+# No receiver plugged: it exits; try again every 30 s, so plugging it in is enough.
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
