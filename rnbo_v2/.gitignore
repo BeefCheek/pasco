@@ -1,0 +1,4 @@
+renders/
+sounds/
+__pycache__/
+*.pyc

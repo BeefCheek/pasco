@@ -1,0 +1,101 @@
+"""Installation choices: interaction presets, seamless loops, the bridge sending them."""
+
+import json
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(__file__)
+sys.path.insert(0, os.path.join(HERE, "..", "bridge"))
+sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+
+import interactions  # noqa: E402
+
+SETTINGS = os.path.join(HERE, "..", "settings.json")
+
+
+class Interactions(unittest.TestCase):
+    def test_base_is_all_off_and_complet_all_on(self):
+        self.assertEqual(set(interactions.resolve("base").values()), {0.0})
+        self.assertEqual(set(interactions.resolve("complet").values()), {1.0})
+
+    def test_amounts_missing_are_off(self):
+        a = interactions.resolve({"mirror": 0.5})
+        self.assertEqual(a, {"interval": 0.0, "cross_filter": 0.0, "mirror": 0.5, "handover": 0.0})
+
+    def test_bad_choices_are_refused(self):
+        for bad in ("tout", {"mirroir": 1}, {"mirror": 2}, 3):
+            with self.assertRaises(ValueError):
+                interactions.resolve(bad)
+
+    def test_settings_file_choices_are_valid(self):
+        with open(SETTINGS) as f:
+            raw = json.load(f)
+        interactions.from_settings(raw)
+        for name in raw["interaction_presets"]:
+            interactions.resolve(name, raw["interaction_presets"])
+        self.assertIn(raw["composition"], raw["compositions"])
+        for comp in raw["compositions"].values():
+            groups = sorted(l["group"] for l in comp["layers"] if l["role"] == "group")
+            self.assertEqual(groups, [0, 1], "one group layer per patte")
+
+    def test_params_have_patch_names(self):
+        p = interactions.as_params(interactions.resolve("complet"))
+        self.assertEqual(sorted(p), ["x_filter", "x_handover", "x_interval", "x_mirror"])
+
+
+class BridgeSendsChoicesAtStartOnly(unittest.TestCase):
+    def test_static_params_only_in_first_seconds(self):
+        import bridge
+
+        sent = []
+
+        class FakeOut:
+            def __init__(self, *a):
+                pass
+
+            def send(self, params, now):
+                sent.append((now, set(params)))
+
+        rows = ((t / 60.0, [0] * 12) for t in range(int(6 * 60)))
+        orig_out, orig_sim = bridge.OscOut, bridge.sim_rows
+        bridge.OscOut = FakeOut
+        bridge.sim_rows = lambda *a, **k: rows
+        try:
+            bridge.main(["--sim", "tour", "--interactions", "complet"])
+        finally:
+            bridge.OscOut, bridge.sim_rows = orig_out, orig_sim
+        early = [k for t, k in sent if t < 2.9]
+        late = [k for t, k in sent if t > 3.1]
+        self.assertTrue(all("x_mirror" in k for k in early))
+        self.assertTrue(late and all("x_mirror" not in k for k in late))
+
+
+try:
+    import numpy as np
+    import loops
+except ImportError:  # numpy / soundfile missing: run with uv (see tools/loops.py)
+    np = None
+
+
+@unittest.skipIf(np is None, "needs numpy + soundfile")
+class SeamlessLoops(unittest.TestCase):
+    def test_wrap_point_has_no_step(self):
+        sr = 1000
+        rng = np.random.default_rng(1)
+        x = np.cumsum(rng.standard_normal(20 * sr)) * 0.01  # a drifting signal: end far from start
+        x[-sr:] += 5.0  # and a level jump at the end
+        loop = loops.seamless(x, 2.0, sr)
+        self.assertEqual(len(loop), len(x) - 2 * sr)
+        typical = np.median(np.abs(np.diff(loop)))
+        self.assertLess(abs(loop[0] - loop[-1]), 5 * typical)
+        self.assertGreater(abs(x[0] - x[-1]), 50 * np.median(np.abs(np.diff(x))))
+
+    def test_middle_is_untouched(self):
+        x = np.arange(10000, dtype=float)
+        loop = loops.seamless(x, 1.0, 1000)
+        np.testing.assert_array_equal(loop[1000:], x[1000:9000])
+
+
+if __name__ == "__main__":
+    unittest.main()

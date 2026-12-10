@@ -1,0 +1,191 @@
+{
+  "_doc": "Pasco v2 settings. trajectory: how the 12 zones are read (see bridge/trajectory.py). groups = the pattes, each listed in its physical order along the sculpture (position 0..1 follows that order). The default split 0-5 / 6-11 is a guess: check on the sculpture. interactions: between the two pattes, each 0 (off) .. 1 (as tested); pick a preset by name (base = none of them, the first version) or give the four amounts. The bridge sends them to the patch at start as x_interval, x_filter, x_mirror, x_handover. composition: which sounds play (a name from compositions). Each layer: role bed (wakes with the first hand), group (one per patte) or accent (two hands, tails); file relative to sounds_dir, or to the composition's own dir (relative to this file). sounds_dir: where the PROP SON PASCO files are, the first folder that exists wins (relative = to this file; on the Pi: sounds/prop). loop_xfade_s: length of the crossfade that hides each loop's seam.",
+  "trajectory": {
+    "num_zones": 12,
+    "groups": [
+      [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      [
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ]
+    ],
+    "ignored_zones": [],
+    "cap": [
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250
+    ],
+    "deadband": [
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6
+    ],
+    "presence_on": 0.15,
+    "presence_off": 0.08,
+    "approach_full": 1.0,
+    "sweep_full": 1.5,
+    "still_rise_s": 1.5,
+    "tail_s": 4.0,
+    "idle_full_s": 20.0
+  },
+  "interactions": "complet",
+  "interaction_presets": {
+    "base": {
+      "interval": 0,
+      "cross_filter": 0,
+      "mirror": 0,
+      "handover": 0
+    },
+    "complet": {
+      "interval": 1,
+      "cross_filter": 1,
+      "mirror": 1,
+      "handover": 1
+    }
+  },
+  "composition": "cristal",
+  "sounds_dir": [
+    "sounds/prop",
+    "~/Downloads/PASCO/SON NICO PASCODAD/PROP SON PASCO"
+  ],
+  "loop_xfade_s": 3.0,
+  "compositions": {
+    "cristal": {
+      "doc": "grave constant (sol/si) + middle constant (mi/la) + cristal (si) + accent vagues 1BB",
+      "layers": [
+        {
+          "role": "bed",
+          "file": "NAPPE-GRAVE-CONSTANTE-BOUCLE-1min36.wav",
+          "gain_db": -4
+        },
+        {
+          "role": "group",
+          "group": 0,
+          "file": "NAPPE-CONSTANTE-BOUCLE-MIDDLE-1MN .wav",
+          "gain_db": 0,
+          "pan": 0.38
+        },
+        {
+          "role": "group",
+          "group": 1,
+          "file": "NAPPE-CRYSTAL-SON-1MIN12 copie.wav",
+          "gain_db": -3,
+          "pan": 0.62
+        },
+        {
+          "role": "accent",
+          "file": "NAPPE ONDE MIDDLE TO COMBINE/1BB-NAPPECOMP-SPACE-1MIN.wav",
+          "gain_db": -5
+        }
+      ]
+    },
+    "souffle": {
+      "doc": "souffle grave + onde echos (pulsations) + baleine + accent echos evolutifs",
+      "layers": [
+        {
+          "role": "bed",
+          "file": "NAPPE GRAVE TO COMBINE/WAYNE-NAPPEVENTGRAVESOUFFLEPROFONDEUR-2MIN.wav",
+          "gain_db": -6
+        },
+        {
+          "role": "group",
+          "group": 0,
+          "file": "NAPPE-BOUCLE-ONDE-ECHOS-BOUCHÉ-1MIN .wav",
+          "gain_db": -1,
+          "pan": 0.4
+        },
+        {
+          "role": "group",
+          "group": 1,
+          "file": "NAPPE-BALEINE- GRAVE-REVERB-BOUCHÉ-1MIN .wav",
+          "gain_db": 0,
+          "pan": 0.6
+        },
+        {
+          "role": "accent",
+          "file": "NAPPE-ECHOS-EVOL-AIGUE-1MIN08 .wav",
+          "gain_db": -6
+        }
+      ]
+    },
+    "insecte": {
+      "doc": "middle aigu constant + insecte (pasco v1) + cristal 57s, sans accent",
+      "layers": [
+        {
+          "role": "bed",
+          "file": "NAPPE-MIDDLE AIGUE-CONSTANTE-51SEC.wav",
+          "gain_db": -5
+        },
+        {
+          "role": "group",
+          "group": 0,
+          "file": "NAPPE-MIDDLE-SON-INSECTE-31SEC copie.wav",
+          "gain_db": 0,
+          "pan": 0.4
+        },
+        {
+          "role": "group",
+          "group": 1,
+          "file": "NAPPE-CRISTAL-57SEC copie.wav",
+          "gain_db": -4,
+          "pan": 0.6
+        }
+      ]
+    },
+    "pasco1": {
+      "doc": "les deux boucles de pasco v1 : bug_and_wind (patte 1) + insecte (patte 2), sans fond",
+      "dir": "sounds",
+      "layers": [
+        {
+          "role": "group",
+          "group": 0,
+          "file": "bug_and_wind.wav",
+          "gain_db": 0,
+          "pan": 0.4
+        },
+        {
+          "role": "group",
+          "group": 1,
+          "file": "NAPPE-MIDDLE-SON-INSECTE-31SEC.wav",
+          "gain_db": 0,
+          "pan": 0.6
+        }
+      ]
+    }
+  },
+  "osc": {
+    "prefix": "/rnbo/inst/0/params",
+    "max_host": "127.0.0.1",
+    "max_port": 7410,
+    "pi_port": 1234
+  }
+}
