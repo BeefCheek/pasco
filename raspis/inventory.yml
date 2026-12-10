@@ -2,18 +2,7 @@ all:
   vars:
     ansible_python_interpreter: /usr/bin/python3
     ansible_user: pi
-    ansible_become_pass: "tozolosushi"
-    ansible_ssh_pass: "tozolosushi"
-    wifis:
-      - ssid: Livebox_L337
-        psk: comoestaenlacasa
-        priority: 2
-      - ssid: Freebox-3B1B30
-        psk: abcd1234ab
-        priority: 1
-      - ssid: HUAWEI-B528-C13F
-        psk: 7122Q8DT53R
-        priority: 3
+    # Passwords and Wi-Fi keys: group_vars/all/secrets.yml (not in git).
   children:
     raspis:
       children:

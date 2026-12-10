@@ -1,4 +1,4 @@
-sudo python3 /home/pi/osc.py -d /dev/ttyUSB0 -p sensor1 -n 9 -v
+sudo python3 /home/pi/osc.py -d /dev/ttyUSB0 -p sensor1 -n 9 -t 100 -v
 sudo python3 leds.py -c 255 255 255 -b 0 -n 7
 
 default sound card

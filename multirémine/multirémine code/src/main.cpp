@@ -7,15 +7,7 @@
 #include <M16.h>
 #include <Osc.h>
 
-#include "AudioFileSourcePROGMEM.h"
-#include "AudioGeneratorMOD.h"
-#include "AudioOutputI2S.h"
-#include "enigma.h"
-
-AudioGeneratorMOD *mod;
-AudioFileSourcePROGMEM *file;
-AudioOutputI2S *out;
-// #define MUTE 
+// #define MUTE
 #define LED 48
 
 // ATQ touch sensor
@@ -31,13 +23,26 @@ const int CALIBRATION_LOOP_DELAY = 50;
 const uint32_t IDLE_RECALIBRATION_INTERVAL = 30000; // ms the key must stay idle before recalibration
 const int16_t IDLE_THRESHOLD = 8; // deviation band considered as idle
 const int16_t ACTIVE_THRESHOLD = 50; // deviation considered an active touch
-const int16_t STUCK_DELTA_THRESHOLD = 2; // minimal change to consider the signal moving
-const uint32_t STUCK_TIMEOUT = 2000; // ms of low movement while active before treating as stuck
-const uint16_t MOTION_ACCUM_THRESHOLD = 20; // accumulated change to consider the touch legitimate
-const uint16_t STUCK_RECENTER_THRESHOLD = 200; // minimum deviation before accepting stuck recenter
+// Stuck (latched) key recovery.
+// A key is checked in windows of STUCK_TIMEOUT ms while it stays active. If, over a
+// whole window, it moved less than MOTION_ACCUM_THRESHOLD in total and sits at least
+// STUCK_RECENTER_THRESHOLD away from its baseline, it is treated as latched and
+// recentred. Motion is counted per window, not since the touch began: the ramp that
+// brings any key (hand or latch) above the threshold must not make it "legitimate"
+// forever, or a latched key would never recover. Presses under
+// STUCK_RECENTER_THRESHOLD are never recentred.
+const uint32_t STUCK_TIMEOUT = 2000; // ms, length of one stillness window
+const uint16_t MOTION_ACCUM_THRESHOLD = 20; // total change in one window that counts as moving
+const uint16_t STUCK_RECENTER_THRESHOLD = 200; // minimum deviation before a still key is recentred
+const uint32_t SENSOR_CALIBRATION_TIMEOUT = 5000; // ms before giving up waiting for the AT42QT2120
 
 AT42QT2120 touch_sensor(Wire,ATQ_CHANGE);
-SimpleKalmanFilter* kalman = (SimpleKalmanFilter*)malloc(sizeof(SimpleKalmanFilter) * 12);
+
+#define KALMAN_ARGS {35.0f, 20.0f, 0.08f}
+SimpleKalmanFilter kalman[12] = {
+  KALMAN_ARGS, KALMAN_ARGS, KALMAN_ARGS, KALMAN_ARGS, KALMAN_ARGS, KALMAN_ARGS,
+  KALMAN_ARGS, KALMAN_ARGS, KALMAN_ARGS, KALMAN_ARGS, KALMAN_ARGS, KALMAN_ARGS,
+};
 
 struct oversample{
   uint8_t pulse;
@@ -53,12 +58,10 @@ int16_t averagedValues[12] = {0};
 int16_t maxValues[12] = {0};
 
 uint32_t keyIdleSince[12] = {0};
-uint32_t stuckCandidateSince[12] = {0};
 int16_t calibrationValues[12] = {0};
 int16_t lastAveragedValues[12] = {0};
-bool stuckFlag[12] = {false};
-bool canCalibrate[12] = {false};
-uint16_t motionAccum[12] = {0};
+uint32_t stillWindowStart[12] = {0}; // 0 = key not active, no window running
+uint16_t windowMotion[12] = {0};     // total change since stillWindowStart (saturates)
 // pdm mic
 
 #define I2S_SAMPLE_RATE   (16000) // Sample rate
@@ -137,7 +140,14 @@ void setupSensor() {
   touch_sensor.triggerCalibration();
   delay(CALIBRATION_LOOP_DELAY);
 
+  // Bounded wait: with the sensor missing or the I2C bus down, calibrating() may
+  // never clear, and the board would hang here without a word.
+  uint32_t calibrationStart = millis();
   while (touch_sensor.calibrating()){
+    if (millis() - calibrationStart >= SENSOR_CALIBRATION_TIMEOUT) {
+      Serial.println("[error] AT42QT2120 still calibrating after timeout: check the sensor and I2C wiring");
+      break;
+    }
     Serial.println("calibrating...");
     delay(CALIBRATION_LOOP_DELAY);
   }
@@ -191,23 +201,7 @@ void setup() {
   digitalWrite(ATQ_RST, HIGH);
 
   Serial.begin(115200);
-/*
 
-audioLogger = &Serial;
-  file = new AudioFileSourcePROGMEM( enigma_mod, sizeof(enigma_mod) );
-
-   out = new AudioOutputI2S(0,0, 8, 0 );
-  out->SetPinout(16, 17, 18);
-  
-  mod = new AudioGeneratorMOD();
-  mod->SetBufferSize(3*1024);
-  mod->SetSampleRate(44100);
-  mod->SetStereoSeparation(32);
-  mod->begin(file, out);
-
-
-*/
-  
 
 
   //setupM16();
@@ -226,9 +220,6 @@ audioLogger = &Serial;
  
    setupSensor();
 
-  for (int i = 0; i<12; i++) {
-    kalman[i] = SimpleKalmanFilter(35.0, 20.0, 0.08);
-  }
   for (int x = 0; x<100; x++) {
     for (int i = 0; i<12; i++) {
       values[i] = touch_sensor.getKeySignal(i);
@@ -251,15 +242,9 @@ audioLogger = &Serial;
 
 void loop() {
   uint32_t now = millis();
+  uint16_t stuckKeys = 0; // keys recentred in this loop, one bit per key
   //digitalWrite(LED, !digitalRead(LED));
   digitalWrite(LED, millis()%1000 < 500);
-
-  // if (mod->isRunning()) {
-  //   if (!mod->loop()) mod->stop();
-  // } else {
-  //   Serial.printf("MOD done\n");
-  //   delay(1000);
-  // }
 
   msNow = millis();
 
@@ -291,51 +276,45 @@ void loop() {
     }
 
     bool active = abs(value) >= ACTIVE_THRESHOLD;
-    if (active) {
-      if (motionAccum[i] < MOTION_ACCUM_THRESHOLD) {
-        uint32_t accum = (uint32_t)motionAccum[i] + (uint32_t)change;
-        motionAccum[i] = (accum > MOTION_ACCUM_THRESHOLD) ? MOTION_ACCUM_THRESHOLD : (uint16_t)accum;
-      }
-      if (motionAccum[i] >= MOTION_ACCUM_THRESHOLD) {
-        canCalibrate[i] = true;
-      }
+    if (!active) {
+      stillWindowStart[i] = 0;
+      windowMotion[i] = 0;
     } else {
-      motionAccum[i] = 0;
-      canCalibrate[i] = false;
-    }
+      if (stillWindowStart[i] == 0) {
+        stillWindowStart[i] = now ? now : 1; // 0 means "no window"
+        windowMotion[i] = 0;
+      }
+      uint32_t accum = (uint32_t)windowMotion[i] + (uint32_t)change;
+      windowMotion[i] = (accum > UINT16_MAX) ? UINT16_MAX : (uint16_t)accum;
 
-    if (active && !canCalibrate[i] && change <= STUCK_DELTA_THRESHOLD) {
-      if (abs(value) < STUCK_RECENTER_THRESHOLD) {
-        stuckCandidateSince[i] = 0;
-        continue;
+      if (now - stillWindowStart[i] >= STUCK_TIMEOUT) {
+        if (abs(value) >= STUCK_RECENTER_THRESHOLD && windowMotion[i] < MOTION_ACCUM_THRESHOLD) {
+          calibrationValues[i] = averagedValues[i];
+          value = 0;
+          keyIdleSince[i] = now;
+          // Logged on its own line after this row, so data rows keep 12 columns.
+          stuckKeys |= (1 << i);
+        }
+        stillWindowStart[i] = now ? now : 1; // next window
+        windowMotion[i] = 0;
       }
-      if (stuckCandidateSince[i] == 0) {
-        stuckCandidateSince[i] = now;
-      } else if (!stuckFlag[i] && now - stuckCandidateSince[i] >= STUCK_TIMEOUT) {
-        stuckFlag[i] = true;
-        calibrationValues[i] = averagedValues[i];
-        keyIdleSince[i] = now;
-        motionAccum[i] = 0;
-        canCalibrate[i] = false;
-        Serial.print("[stuck] key ");
-        Serial.println(i);
-      }
-    } else {
-      stuckCandidateSince[i] = 0;
-      stuckFlag[i] = false;
     }
 
     lastAveragedValues[i] = averagedValues[i];
 
-    // if (i==0) {
-    //    out->SetGain(value/300);
-    // }
+    // Every row must carry exactly 12 values: the hosts read columns by position.
     Serial.print(value);
     Serial.print('\t');
   }
 
  
   Serial.println();
+  for (int i = 0; i < 12; i++) {
+    if (stuckKeys & (1 << i)) {
+      Serial.print("[stuck] key ");
+      Serial.println(i);
+    }
+  }
   delay(10);
   
 
