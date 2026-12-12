@@ -30,6 +30,12 @@ between the first two groups (the two pattes):
                       within handover_window_s, then decays over handover_s
     handover_to 0..2  which group it landed on (1 or 2; 0 = none yet)
 
+The centre zone(s), between the two pattes, belong to neither ("centre" in the
+settings, may be empty). A hand there wakes both pattes at once and opens the
+accent: it is merged into what the groups send (presence, approach, still,
+tail) and into together, so the patch needs nothing new. The pair gestures
+(distance, mirror, handover) and the lead only follow hands on the pattes.
+
 Pure Python, no I/O: the bridge feeds it frames, the tests feed it fakes.
 """
 
@@ -47,6 +53,8 @@ class Settings:
     groups: list[list[int]] = field(
         default_factory=lambda: [[0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11]]
     )
+    centre: list[int] = field(default_factory=list)  # between the pattes, in neither
+    centre_level: float = 0.85       # how strongly the centre wakes each patte
     ignored_zones: list[int] = field(default_factory=list)
     cap: list[float] = field(default_factory=lambda: [250.0] * 12)
     deadband: list[float] = field(default_factory=lambda: [6.0] * 12)
@@ -86,6 +94,12 @@ class Settings:
             for z in g:
                 if not 0 <= z < n:
                     raise ValueError(f"group zone {z} outside 0..{n - 1}")
+        in_groups = {z for g in s.groups for z in g}
+        for z in s.centre:
+            if not 0 <= z < n:
+                raise ValueError(f"centre zone {z} outside 0..{n - 1}")
+            if z in in_groups:
+                raise ValueError(f"zone {z} is both in the centre and in a group")
         return s
 
 
@@ -120,6 +134,7 @@ class Trajectory:
         self.s = settings or Settings()
         self.zones = [0.0] * self.s.num_zones
         self.groups = [GroupState() for _ in self.s.groups]
+        self.centre = GroupState()
         self.together = 0.0
         self.idle = 1.0
         self._last_any_t = None
@@ -160,14 +175,17 @@ class Trajectory:
             self._update_group(self.groups[gi], zones, dt, t)
         if len(self.groups) >= 2:
             self._update_pair(was_active, dt, t)
+        if s.centre:
+            self._update_group(self.centre, s.centre, dt, t)
 
         self._update_lead(t)
 
         n_active = sum(1 for g in self.groups if g.active)
-        if n_active:
+        if n_active or self.centre.active:
             self._last_any_t = t
-        self.together = _ema(self.together, 1.0 if n_active >= 2 else 0.0,
-                             dt, s.together_smooth_s) if dt else float(n_active >= 2)
+        both = n_active >= 2 or self.centre.active
+        self.together = _ema(self.together, 1.0 if both else 0.0,
+                             dt, s.together_smooth_s) if dt else float(both)
         self.idle = _clamp((t - self._last_any_t) / s.idle_full_s, 0.0, 1.0)
         return self.params()
 
@@ -284,21 +302,27 @@ class Trajectory:
     # -- output --------------------------------------------------------------
     def params(self) -> dict[str, float]:
         out: dict[str, float] = {}
+        c = self.centre
+        c_pres = c.presence * self.s.centre_level
         for i, g in enumerate(self.groups, start=1):
             p = f"g{i}_"
-            out[p + "presence"] = round(g.presence, 4)
-            out[p + "approach"] = round(g.approach, 4)
+            by_centre = c_pres > g.presence  # the centre hand is the closest one here
+            out[p + "presence"] = round(max(g.presence, c_pres), 4)
+            out[p + "approach"] = round(c.approach if by_centre else g.approach, 4)
             out[p + "position"] = round(g.position, 4)
             out[p + "sweep"] = round(g.sweep, 4)
-            out[p + "still"] = round(g.still, 4)
+            out[p + "still"] = round(c.still if by_centre else g.still, 4)
             out[p + "spread"] = round(g.spread, 4)
-            out[p + "tail"] = round(g.tail, 4)
+            # A patte with a hand on it has no trace; otherwise the longest one wins.
+            out[p + "tail"] = round(0.0 if g.active else max(g.tail, c.tail), 4)
             out[p + "lead"] = float(g.lead)
             out[p + "state"] = float(g.state)
         out["together"] = round(self.together, 4)
         out["idle"] = round(self.idle, 4)
         if len(self.groups) >= 2:
-            out["distance"] = round(self.distance, 4)
+            # Held from the last pair of hands; a centre hand alone must not inherit it.
+            alone = c.active and not all(g.active for g in self.groups[:2])
+            out["distance"] = 0.0 if alone else round(self.distance, 4)
             out["mirror"] = round(self.mirror, 4)
             out["handover"] = round(self.handover, 4)
             out["handover_to"] = float(self.handover_to)

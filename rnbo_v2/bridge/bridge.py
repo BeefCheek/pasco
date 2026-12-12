@@ -170,7 +170,8 @@ def sim_rows(scenario: str, settings: Settings, rate: float = 60.0, loop: bool =
             if not loop:
                 return
             t0, t = now, 0.0
-        yield now, frame(scenario_hands(scenario, t), settings.groups, settings.num_zones)
+        places = settings.groups + ([settings.centre] if settings.centre else [])
+        yield now, frame(scenario_hands(scenario, t), places, settings.num_zones)
         time.sleep(1.0 / rate)
 
 

@@ -1,5 +1,5 @@
 {
-  "_doc": "Pasco v2 settings. trajectory: how the 12 zones are read (see bridge/trajectory.py). groups = the pattes, each listed in its physical order along the sculpture (position 0..1 follows that order). The default split 0-5 / 6-11 is a guess: check on the sculpture. interactions: between the two pattes, each 0 (off) .. 1 (as tested); pick a preset by name (base = none of them, the first version) or give the four amounts. The bridge sends them to the patch at start as x_interval, x_filter, x_mirror, x_handover. composition: which sounds play (a name from compositions). Each layer: role bed (wakes with the first hand), group (one per patte) or accent (two hands, tails); file relative to sounds_dir, or to the composition's own dir (relative to this file). sounds_dir: where the PROP SON PASCO files are, the first folder that exists wins (relative = to this file; on the Pi: sounds/prop). loop_xfade_s: length of the crossfade that hides each loop's seam.",
+  "_doc": "Pasco v2 settings. trajectory: how the 12 zones are read (see bridge/trajectory.py). groups = the pattes, each listed in its physical order along the sculpture (position 0..1 follows that order). 9 zones: 4 per patte (2 under, 2 over) and centre, the one between the pattes, which wakes both and opens the accent. The zone numbers are a guess until bridge/calibrate.py has been run on the sculpture. interactions: between the two pattes, each 0 (off) .. 1 (as tested); pick a preset by name (base = none of them, the first version) or give the four amounts. The bridge sends them to the patch at start as x_interval, x_filter, x_mirror, x_handover. composition: which sounds play (a name from compositions). Each layer: role bed (wakes with the first hand), group (one per patte) or accent (two hands, tails); file relative to sounds_dir, or to the composition's own dir (relative to this file). sounds_dir: where the PROP SON PASCO files are, the first folder that exists wins (relative = to this file; on the Pi: sounds/prop). loop_xfade_s: length of the crossfade that hides each loop's seam.",
   "trajectory": {
     "num_zones": 12,
     "groups": [
@@ -7,20 +7,23 @@
         0,
         1,
         2,
-        3,
-        4,
-        5
+        3
       ],
       [
+        5,
         6,
         7,
-        8,
-        9,
-        10,
-        11
+        8
       ]
     ],
-    "ignored_zones": [],
+    "centre": [
+      4
+    ],
+    "ignored_zones": [
+      9,
+      10,
+      11
+    ],
     "cap": [
       250,
       250,

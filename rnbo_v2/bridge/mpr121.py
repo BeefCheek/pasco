@@ -4,11 +4,12 @@ mpr121.py — the 12 electrodes of an MPR121 read as proximity rows for the brid
     python3 bridge.py --mpr121 --pi          # bus 1, address 0x5A
     python3 mpr121.py                        # print the rows, to check the wiring
 
-Talks to /dev/i2c-<bus> directly (no library). The chip runs with its own
-baseline tracking off, so a hand held still does not fade away; the bridge
-takes its baseline from the first second (nobody near at start) and gives,
-per electrode, how far the reading dropped below it: 0 = nobody, larger =
-closer. Those rows go through the same trajectory reader as the multirémine
+Talks to /dev/i2c-<bus> directly (no library). The chip's own
+baseline tracking is off and unused. The bridge keeps its own (class Baseline):
+taken in the first second, then following slow drift (heat, humidity) so the
+sculpture neither goes deaf nor plays alone after days. A row gives, per
+electrode, how far the reading dropped below the baseline: 0 = nobody, larger
+= closer. Those rows go through the same trajectory reader as the multirémine
 (settings.json "cap" and "deadband" set the scale).
 
 Needs the i2c-dev module (sudo modprobe i2c-dev, or i2c-dev in /etc/modules).
@@ -52,7 +53,7 @@ class MPR121:
         self._w(0x5B, 0x00)          # debounce
         self._w(0x5C, 0x10)          # 16 uA charge current
         self._w(0x5D, 0x20)          # 0.5 us charge time, 1 ms sample interval
-        self._w(0x5E, 0x0C)          # run: 12 electrodes, baseline tracking off
+        self._w(0x5E, 0x4C)          # run: 12 electrodes, baseline tracking off
 
     def filtered(self) -> list[int]:
         b = self._r(0x04, 24)
@@ -60,6 +61,44 @@ class MPR121:
 
     def close(self):
         os.close(self.fd)
+
+
+class Baseline:
+    """The reading of each electrode with nobody near.
+
+    - reading above it (nobody can do that): follow within about 2 s, e.g. a
+      hand was already there at start;
+    - reading just below it (under `quiet`): drift, follow over a minute;
+    - further below: a hand, hold. But if it has not moved by more than
+      `stuck_range` for `stuck_s`, it is not a hand (an object left there, a
+      wire that moved): take it as the new normal, so the sound stops.
+    """
+
+    def __init__(self, first: list[float], quiet: float = 4.0, up_s: float = 2.0,
+                 drift_s: float = 60.0, stuck_s: float = 180.0, stuck_range: float = 3.0):
+        self.base = [float(v) for v in first]
+        self.quiet, self.up_s, self.drift_s = quiet, up_s, drift_s
+        self.stuck_s, self.stuck_range = stuck_s, stuck_range
+        n = len(first)
+        self._lo, self._hi, self._since = [0.0] * n, [0.0] * n, [None] * n
+
+    def update(self, reading: list[float], t: float, dt: float) -> list[float]:
+        out = []
+        for i, v in enumerate(reading):
+            d = self.base[i] - v
+            if d < self.quiet:
+                self._since[i] = None
+                tau = self.up_s if d < 0 else self.drift_s
+                self.base[i] -= d * min(dt / tau, 1.0)
+            else:
+                lo, hi = min(self._lo[i], v), max(self._hi[i], v)
+                if self._since[i] is None or hi - lo > self.stuck_range:
+                    self._since[i], lo, hi = t, v, v
+                elif t - self._since[i] > self.stuck_s:
+                    self.base[i], self._since[i] = float(v), None
+                self._lo[i], self._hi[i] = lo, hi
+            out.append(max(0.0, self.base[i] - v))
+        return out
 
 
 def mpr121_rows(num_zones: int, bus: int = 1, address: int = 0x5A, rate: float = 60.0,
@@ -73,11 +112,13 @@ def mpr121_rows(num_zones: int, bus: int = 1, address: int = 0x5A, rate: float =
         while time.monotonic() < t_end:
             samples.append(dev.filtered())
             time.sleep(1.0 / rate)
-        base = [sum(s[i] for s in samples) / len(samples) for i in range(12)]
+        base = Baseline([sum(s[i] for s in samples) / len(samples) for i in range(12)])
+        last = time.monotonic()
         while True:
-            f = dev.filtered()
-            row = [max(0, int(round(base[i] - f[i]))) for i in range(num_zones)]
-            yield time.monotonic(), row
+            f, now = dev.filtered(), time.monotonic()
+            row = base.update(f, now, now - last)
+            last = now
+            yield now, [int(round(v)) for v in row[:num_zones]]
             time.sleep(1.0 / rate)
     finally:
         dev.close()

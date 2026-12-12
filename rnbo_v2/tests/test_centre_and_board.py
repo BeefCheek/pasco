@@ -1,0 +1,115 @@
+"""The 9-zone layout (4 per patte + centre), the MPR121 baseline and the calibration."""
+
+import json
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "bridge"))
+
+import calibrate  # noqa: E402
+from mpr121 import Baseline  # noqa: E402
+from sim import Hand, frame, scenario_hands  # noqa: E402
+from trajectory import Settings, Trajectory  # noqa: E402
+
+with open(os.path.join(HERE, "..", "settings.json")) as f:
+    TRAJ = json.load(f)["trajectory"]
+
+
+def play(hands_at, seconds, rate=60.0):
+    s = Settings(groups=[[0, 1, 2, 3], [5, 6, 7, 8]], centre=[4], ignored_zones=[9, 10, 11])
+    tr, out = Trajectory(s), []
+    for k in range(int(seconds * rate) + 1):
+        t = k / rate
+        out.append((t, tr.update(frame(hands_at(t), s.groups + [s.centre]), t)))
+    return out
+
+
+def at(series, t):
+    return min(series, key=lambda p: abs(p[0] - t))[1]
+
+
+class Centre(unittest.TestCase):
+    def test_settings_have_nine_zones(self):
+        s = Settings.from_dict(TRAJ)
+        self.assertEqual([len(g) for g in s.groups], [4, 4])
+        self.assertEqual(len(s.centre), 1)
+
+    def test_wakes_both_pattes_and_the_accent(self):
+        p = at(play(lambda t: scenario_hands("centre", t), 16), 4.0)
+        self.assertGreater(p["g1_presence"], 0.5)
+        self.assertEqual(p["g1_presence"], p["g2_presence"])
+        self.assertGreater(p["together"], 0.9)
+        self.assertEqual((p["mirror"], p["handover"], p["distance"]), (0, 0, 0))
+
+    def test_leaves_a_trace_then_silence(self):
+        s = play(lambda t: scenario_hands("centre", t), 16)
+        self.assertGreater(at(s, 6.5)["g1_tail"], 0.5)
+        end = at(s, 16.0)
+        for k in ("g1_presence", "g2_presence", "g1_tail", "g2_tail"):
+            self.assertLess(end[k], 0.001, k)  # the patch's silence gate threshold
+
+    def test_hand_on_a_patte_does_not_wake_the_other(self):
+        p = at(play(lambda t: [Hand(0, 0.5, 0.8)], 4), 3.0)
+        self.assertGreater(p["g1_presence"], 0.5)
+        self.assertLess(p["g2_presence"], 0.05)
+        self.assertLess(p["together"], 0.05)
+
+    def test_zone_in_two_places_is_refused(self):
+        with self.assertRaises(ValueError):
+            Settings.from_dict({"groups": [[0, 1], [2, 3]], "centre": [3]})
+
+
+class BaselineDrift(unittest.TestCase):
+    def feed(self, value_at, seconds, first=400.0, dt=0.05):
+        b, t, out = Baseline([first]), 0.0, []
+        while t < seconds:
+            out.append(b.update([value_at(t)], t, dt)[0])
+            t += dt
+        return out
+
+    def test_slow_drift_stays_silent(self):  # 20 counts over an hour
+        self.assertLess(max(self.feed(lambda t: 400 - 20 * t / 3600, 3600)), 4)
+
+    def test_hand_is_held_for_two_minutes(self):
+        self.assertGreater(self.feed(lambda t: 340.0, 120)[-1], 55)
+
+    def test_object_left_there_stops_sounding(self):
+        self.assertEqual(self.feed(lambda t: 340.0, 200)[-1], 0)
+
+    def test_hand_present_at_start_recovers(self):
+        out = self.feed(lambda t: 340.0 if t < 5 else 400.0 if t < 25 else 340.0, 30, first=340.0)
+        self.assertGreater(out[-1], 50)
+
+
+class Calibration(unittest.TestCase):
+    ORDER = [7, 2, 9, 4, 11, 3, 10, 5, 8]
+
+    def rows(self, order):
+        out = []
+        for k in range(int((3 + 3 * len(order)) * 50)):
+            t = k / 50
+            r = [k % 2] * 12
+            j = int((t - 3) // 3)
+            if t >= 3 and (t - 3) % 3 < 2:
+                r[order[j]] = 60 + 10 * j
+                if j:
+                    r[order[j - 1]] = 12  # the neighbour feels it a little
+            out.append((t, r))
+        return out
+
+    def test_finds_the_wiring_from_the_touch_order(self):
+        res = calibrate.analyse(self.rows(self.ORDER))
+        self.assertEqual(res["order"], self.ORDER)
+        s = Settings.from_dict(calibrate.to_trajectory(res, TRAJ))
+        self.assertEqual(s.groups, [[7, 2, 9, 4], [3, 10, 5, 8]])
+        self.assertEqual((s.centre, s.ignored_zones), ([11], [0, 1, 6]))
+
+    def test_a_missing_zone_writes_nothing(self):
+        with self.assertRaises(ValueError):
+            calibrate.to_trajectory(calibrate.analyse(self.rows(self.ORDER[:8])), TRAJ)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -17,6 +17,7 @@ Scenarios (seconds):
                the second hand rises and falls (cross filter)
     pass       a hand goes from patte 1 to patte 2 and back (handover)
     duo_pass   duo then pass, then nobody
+    centre     a hand on the zone between the pattes (needs "centre" in settings)
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from dataclasses import dataclass
 
 @dataclass
 class Hand:
-    group: int          # index in settings.groups
+    group: int          # index in settings.groups; 2 = the centre zone(s)
     position: float     # 0..1 along the group's zones
     closeness: float    # 0..1
     width: float = 0.8  # in zones: 0.6 = one finger, 2.5 = flat hand
@@ -39,6 +40,8 @@ def frame(hands: list[Hand], groups: list[list[int]], num_zones: int = 12,
     rng = rng or random.Random(0)
     vals = [0.0] * num_zones
     for h in hands:
+        if h.group >= len(groups):
+            continue  # no such place on this sculpture (centre not set)
         zones = groups[h.group]
         centre = h.position * (len(zones) - 1)
         for k, z in enumerate(zones):
@@ -110,8 +113,11 @@ def scenario_hands(name: str, t: float) -> list[Hand]:
                 return scenario_hands(sub, t)
             t -= dur
         return []
+    if name == "centre":            # 0-1 s come, 1-5 s stay, 5-6 s leave, then nobody
+        c = 0.8 * _smooth(t) * (1 - _smooth(t - 5))
+        return [Hand(2, 0.0, c)] if c > 0 else []
     raise ValueError(f"unknown scenario {name!r}")
 
 
-SCENARIO_LENGTH = {"approach": 6, "sweep": 8, "hold": 7, "two": 8, "tour": 44,
+SCENARIO_LENGTH = {"centre": 16, "approach": 6, "sweep": 8, "hold": 7, "two": 8, "tour": 44,
                    "duo": 13, "pass": 10, "duo_pass": 33}
