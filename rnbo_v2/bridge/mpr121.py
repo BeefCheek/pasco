@@ -17,6 +17,7 @@ Needs the i2c-dev module (sudo modprobe i2c-dev, or i2c-dev in /etc/modules).
 
 from __future__ import annotations
 
+import ctypes
 import fcntl
 import os
 import time
@@ -24,8 +25,22 @@ import time
 I2C_SLAVE = 0x0703
 
 
+I2C_RDWR = 0x0707
+I2C_M_RD = 0x0001
+
+
+class _Msg(ctypes.Structure):
+    _fields_ = [("addr", ctypes.c_uint16), ("flags", ctypes.c_uint16),
+                ("len", ctypes.c_uint16), ("buf", ctypes.c_void_p)]
+
+
+class _Rdwr(ctypes.Structure):
+    _fields_ = [("msgs", ctypes.c_void_p), ("nmsgs", ctypes.c_uint32)]
+
+
 class MPR121:
     def __init__(self, bus: int = 1, address: int = 0x5A):
+        self.address = address
         self.fd = os.open(f"/dev/i2c-{bus}", os.O_RDWR)
         fcntl.ioctl(self.fd, I2C_SLAVE, address)
         self._setup()
@@ -33,9 +48,14 @@ class MPR121:
     def _w(self, reg: int, val: int):
         os.write(self.fd, bytes([reg, val & 0xFF]))
 
-    def _r(self, reg: int, n: int) -> bytes:
-        os.write(self.fd, bytes([reg]))
-        return os.read(self.fd, n)
+    def _r(self, reg, n):
+        # One combined transfer (write, repeated start, read). With a stop between
+        # the two, the MPR121 forgets the register and answers from 0x00.
+        out, buf = ctypes.create_string_buffer(bytes([reg]), 1), ctypes.create_string_buffer(n)
+        msgs = (_Msg * 2)(_Msg(self.address, 0, 1, ctypes.addressof(out)),
+                          _Msg(self.address, I2C_M_RD, n, ctypes.addressof(buf)))
+        fcntl.ioctl(self.fd, I2C_RDWR, _Rdwr(ctypes.addressof(msgs), 2))
+        return buf.raw
 
     def _setup(self):
         self._w(0x80, 0x63)          # soft reset
@@ -51,8 +71,17 @@ class MPR121:
                          (0x2F, 0x00), (0x30, 0x00), (0x31, 0x00), (0x32, 0x00)):
             self._w(reg, val)
         self._w(0x5B, 0x00)          # debounce
-        self._w(0x5C, 0x10)          # 16 uA charge current
-        self._w(0x5D, 0x20)          # 0.5 us charge time, 1 ms sample interval
+        # Average over 20 ms, one mains cycle: the 50 Hz hum picked up by the zones
+        # cancels (jitter at rest: 3 counts instead of 38).
+        self._w(0x5C, 0x90)          # 18 fast samples, 16 uA until auto-configured
+        self._w(0x5D, 0x31)          # then 10 samples, 2 ms apart
+        # Auto-configuration, once, when it starts: each electrode gets the charge
+        # current and time that bring its reading to about 70 % of the range,
+        # whatever its size and wire length. Limits for a 3.3 V supply.
+        self._w(0x7D, 0xC9)          # upper limit
+        self._w(0x7E, 0x83)          # lower limit
+        self._w(0x7F, 0xB5)          # target
+        self._w(0x7B, 0x89)          # on, never redone while running (it would jump)
         self._w(0x5E, 0x4C)          # run: 12 electrodes, baseline tracking off
 
     def filtered(self) -> list[int]:
