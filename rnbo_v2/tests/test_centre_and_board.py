@@ -56,6 +56,17 @@ class Centre(unittest.TestCase):
         self.assertLess(p["g2_presence"], 0.05)
         self.assertLess(p["together"], 0.05)
 
+    def test_weak_signal_stays_silent(self):
+        # A loose wire seen on the sculpture: 31 counts, on and off, nobody there.
+        s = Settings(groups=[[0, 1, 2, 3], [5, 6, 7, 8]], centre=[4])
+        tr = Trajectory(s)
+        for k in range(1200):
+            raw = [0] * 12
+            raw[5] = raw[4] = 31 if (k // 120) % 2 else 0
+            p = tr.update(raw, k / 60)
+            self.assertEqual((p["g1_presence"], p["g2_presence"], p["g2_tail"], p["together"]),
+                             (0, 0, 0, 0))
+
     def test_zone_in_two_places_is_refused(self):
         with self.assertRaises(ValueError):
             Settings.from_dict({"groups": [[0, 1], [2, 3]], "centre": [3]})

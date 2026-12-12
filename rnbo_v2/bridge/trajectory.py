@@ -300,14 +300,24 @@ class Trajectory:
             g.lead = 1 if i == self._leader else 0
 
     # -- output --------------------------------------------------------------
+    def _heard(self, g: GroupState) -> float:
+        """The presence the patch gets: exactly 0 until a hand is really there
+        (presence_on), since anything above 0 opens the sound; then it fades to 0
+        as the hand reaches presence_off."""
+        if not g.active:
+            return 0.0
+        off = self.s.presence_off
+        return _clamp((g.presence - off) / (1.0 - off), 0.0, 1.0)
+
     def params(self) -> dict[str, float]:
         out: dict[str, float] = {}
         c = self.centre
-        c_pres = c.presence * self.s.centre_level
+        c_pres = self._heard(c) * self.s.centre_level
         for i, g in enumerate(self.groups, start=1):
             p = f"g{i}_"
-            by_centre = c_pres > g.presence  # the centre hand is the closest one here
-            out[p + "presence"] = round(max(g.presence, c_pres), 4)
+            own = self._heard(g)
+            by_centre = c_pres > own  # the centre hand is the closest one here
+            out[p + "presence"] = round(max(own, c_pres), 4)
             out[p + "approach"] = round(c.approach if by_centre else g.approach, 4)
             out[p + "position"] = round(g.position, 4)
             out[p + "sweep"] = round(g.sweep, 4)
