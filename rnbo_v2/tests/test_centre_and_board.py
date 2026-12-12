@@ -100,6 +100,7 @@ class BaselineDrift(unittest.TestCase):
 
 class Calibration(unittest.TestCase):
     ORDER = [7, 2, 9, 4, 11, 3, 10, 5, 8]
+    CLEAN = dict(TRAJ, ignored_zones=[0, 1, 2])
 
     def rows(self, order):
         out = []
@@ -117,13 +118,22 @@ class Calibration(unittest.TestCase):
     def test_finds_the_wiring_from_the_touch_order(self):
         res = calibrate.analyse(self.rows(self.ORDER))
         self.assertEqual(res["order"], self.ORDER)
-        s = Settings.from_dict(calibrate.to_trajectory(res, TRAJ))
+        s = Settings.from_dict(calibrate.to_trajectory(res, self.CLEAN))
         self.assertEqual(s.groups, [[7, 2, 9, 4], [3, 10, 5, 8]])
         self.assertEqual((s.centre, s.ignored_zones), ([11], [0, 1, 6]))
 
+    def test_a_muted_zone_is_skipped_and_keeps_its_place(self):
+        t = dict(TRAJ, groups=[[8, 6, 3, 4], [11, 9, 5, 10]], centre=[7], ignored_zones=[0, 1, 2, 11])
+        rows = self.rows([8, 6, 3, 4, 7, 9, 5, 10])
+        for k, (_, r) in enumerate(rows):
+            r[11] = 33 if (k // 60) % 2 else 0  # jumping by itself
+        s = Settings.from_dict(calibrate.to_trajectory(calibrate.analyse(rows, [11]), t))
+        self.assertEqual(s.groups, t["groups"])
+        self.assertEqual((s.centre, s.ignored_zones), ([7], [0, 1, 2, 11]))
+
     def test_a_missing_zone_writes_nothing(self):
         with self.assertRaises(ValueError):
-            calibrate.to_trajectory(calibrate.analyse(self.rows(self.ORDER[:8])), TRAJ)
+            calibrate.to_trajectory(calibrate.analyse(self.rows(self.ORDER[:8])), self.CLEAN)
 
 
 if __name__ == "__main__":

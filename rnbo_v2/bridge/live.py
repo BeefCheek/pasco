@@ -42,6 +42,9 @@ def places() -> list[dict]:
     rows.extend({"e": z, "group": "Transition", "name": "entre les pattes"} for z in t.get("centre", []))
     patte(1)
     used = {r["e"] for r in rows}
+    for r in rows:
+        if r["e"] in t["ignored_zones"]:
+            r["name"] += " (muette)"
     rows.extend({"e": z, "group": "Libres", "name": "non utilisée"} for z in range(12) if z not in used)
     return rows
 

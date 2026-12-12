@@ -12,7 +12,10 @@ in this order (position 0..1 along a patte follows it):
     centre:  the zone between the pattes
     patte 2: under 1, under 2, over 1, over 2
 
---write refuses anything but 9 distinct zones. --replay file re-reads a recording
+A zone muted in settings.json (in a patte or the centre, and in ignored_zones) is
+skipped: do not touch it, it keeps its place and stays muted.
+
+--write refuses anything but the 9 zones (less the muted ones). --replay file re-reads a recording
 (--save file) without the board.
 """
 
@@ -30,7 +33,15 @@ MIN_PEAK = 15.0      # an electrode that never rises this much was not touched
 MIN_TOUCH_S = 0.25
 
 
-def analyse(rows: list[tuple[float, list[float]]]) -> dict:
+def layout(traj: dict) -> list[int]:
+    return traj["groups"][0] + traj["centre"] + traj["groups"][1]
+
+
+def muted(traj: dict) -> list[int]:
+    return [z for z in layout(traj) if z in traj["ignored_zones"]]
+
+
+def analyse(rows: list[tuple[float, list[float]]], skip: list[int] = ()) -> dict:
     """rows: (time, 12 values). Returns noise and peak per electrode, and the touch order."""
     if not rows:
         raise ValueError("no readings")
@@ -38,7 +49,7 @@ def analyse(rows: list[tuple[float, list[float]]]) -> dict:
     quiet = [r for t, r in rows if t - t0 < QUIET_S]
     noise = [max(r[i] for r in quiet) for i in range(n)]
     peak = [max(r[i] for _, r in rows) for i in range(n)]
-    used = [i for i in range(n) if peak[i] >= max(MIN_PEAK, 3 * noise[i])]
+    used = [i for i in range(n) if i not in skip and peak[i] >= max(MIN_PEAK, 3 * noise[i])]
     # Who is touched at each moment: the electrode closest to its own maximum.
     order, cur, since = [], None, t0
     for t, r in rows:
@@ -54,17 +65,20 @@ def analyse(rows: list[tuple[float, list[float]]]) -> dict:
 
 def to_trajectory(res: dict, traj: dict, cap_ratio: float = 0.6) -> dict:
     """The trajectory settings with the zones, caps and deadbands just measured."""
-    o = res["order"]
-    if len(o) != 9:
-        raise ValueError(f"{len(o)} zones found ({o}), expected 9: nothing written")
+    o, mute = list(res["order"]), muted(traj)
+    if len(o) != 9 - len(mute) or set(o) & set(mute):
+        raise ValueError(f"{len(o)} zones found ({o}), expected {9 - len(mute)}: nothing written")
+    for place, z in enumerate(layout(traj)):
+        if z in mute:
+            o.insert(place, z)
     n = len(res["peak"])
     out = dict(traj)
     out["num_zones"] = n
     out["groups"] = [o[0:4], o[5:9]]
     out["centre"] = [o[4]]
-    out["ignored_zones"] = [i for i in range(n) if i not in o]
-    out["cap"] = [round(cap_ratio * res["peak"][i], 1) if i in o else 250 for i in range(n)]
-    out["deadband"] = [max(4, round(3 * res["noise"][i])) if i in o else 6 for i in range(n)]
+    out["ignored_zones"] = [i for i in range(n) if i not in o or i in mute]
+    out["cap"] = [round(cap_ratio * res["peak"][i], 1) if i in res["order"] else 250 for i in range(n)]
+    out["deadband"] = [max(4, round(3 * res["noise"][i])) if i in res["order"] else 6 for i in range(n)]
     return out
 
 
@@ -91,7 +105,11 @@ def main(argv=None):
     if a.save:
         with open(a.save, "w") as f:
             f.writelines(f"{t:.3f} " + " ".join(map(str, r)) + "\n" for t, r in rows)
-    res = analyse(rows)
+    with open(a.settings) as f:
+        skip = muted(json.load(f)["trajectory"])
+    if skip:
+        print("muted, skipped:", skip)
+    res = analyse(rows, skip)
     for i in range(len(res["peak"])):
         where = f"touched #{res['order'].index(i) + 1}" if i in res["order"] else "-"
         print(f"electrode {i:2d}  noise {res['noise'][i]:5.1f}  peak {res['peak'][i]:6.1f}  {where}")
