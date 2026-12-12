@@ -36,6 +36,7 @@ import json
 import urllib.parse
 import urllib.request
 import os
+import signal
 import socket
 import struct
 import sys
@@ -182,6 +183,14 @@ def load_settings(path: str) -> tuple[Settings, dict]:
     return Settings.from_dict(d.get("trajectory", {})), d
 
 
+def close_sound(out, tr: Trajectory):
+    """Nobody there any more, sent a few times as UDP can drop a message."""
+    zeros = {k: 0.0 for k in tr.params()}
+    for k in range(1, 4):
+        out.send(zeros, time.monotonic() + 1e6 * k)  # far ahead each time: sends everything
+        time.sleep(0.02)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="multirémine -> trajectories -> RNBO params")
     src = p.add_mutually_exclusive_group(required=True)
@@ -235,24 +244,33 @@ def main(argv=None):
     print(f"bridge: composition {plan['composition']}", file=sys.stderr)
     last_print = 0.0
     t_start = None
-    for now, row in rows:
-        t_start = now if t_start is None else t_start
-        if keeper.keep(now):
-            t_start = now  # sounds (re)loaded: send the slot gains and interactions again
-        params = tr.update(row, now)
-        # Interactions, gains and pans go out with the first full sends (3 s), then
-        # again only after a reload.
-        out.send(params | static if now - t_start < 3.0 else params, now)
-        if args.print and now - last_print > 0.2:
-            last_print = now
-            parts = []
-            for i in range(1, len(settings.groups) + 1):
-                g = {k[len(f"g{i}_"):]: v for k, v in params.items() if k.startswith(f"g{i}_")}
-                parts.append(f"g{i} {STATES[int(g['state'])]:8s} pres {g['presence']:.2f} "
-                             f"appr {g['approach']:+.2f} pos {g['position']:.2f} "
-                             f"sweep {g['sweep']:.2f} still {g['still']:.2f} tail {g['tail']:.2f}"
-                             f"{' *' if g['lead'] else ''}")
-            print(" | ".join(parts) + f" | tog {params['together']:.2f} idle {params['idle']:.2f}")
+    # systemd stops us with SIGTERM: leave through the finally below.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        for now, row in rows:
+            t_start = now if t_start is None else t_start
+            if keeper.keep(now):
+                t_start = now  # sounds (re)loaded: send the slot gains and interactions again
+            params = tr.update(row, now)
+            # Interactions, gains and pans go out with the first full sends (3 s), then
+            # again only after a reload.
+            out.send(params | static if now - t_start < 3.0 else params, now)
+            if args.print and now - last_print > 0.2:
+                last_print = now
+                parts = []
+                for i in range(1, len(settings.groups) + 1):
+                    g = {k[len(f"g{i}_"):]: v for k, v in params.items() if k.startswith(f"g{i}_")}
+                    parts.append(f"g{i} {STATES[int(g['state'])]:8s} pres {g['presence']:.2f} "
+                                 f"appr {g['approach']:+.2f} pos {g['position']:.2f} "
+                                 f"sweep {g['sweep']:.2f} still {g['still']:.2f} tail {g['tail']:.2f}"
+                                 f"{' *' if g['lead'] else ''}")
+                print(" | ".join(parts) + f" | tog {params['together']:.2f} idle {params['idle']:.2f}")
+    except KeyboardInterrupt:
+        pass
+    finally:
+        # The patch holds the last values: without this, stopping while a hand or a
+        # tail is there would leave the sound on for good.
+        close_sound(out, tr)
 
 
 if __name__ == "__main__":
