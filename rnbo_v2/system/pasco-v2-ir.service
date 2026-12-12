@@ -1,6 +1,7 @@
 [Unit]
 Description=pasco v2 IR remote volume (ir_volume.py from sculptures_zoe, without its app)
-After=rnbooscquery.service
+# Not After=rnbooscquery: that unit waits for multi-user.target, which wants this
+# one, and systemd breaks the cycle by dropping this service at boot.
 
 [Service]
 User=pi

@@ -1,7 +1,9 @@
 [Unit]
 Description=pasco v2 bridge: MPR121 -> trajectories -> RNBO runner
-After=rnbooscquery.service network-online.target
-Wants=rnbooscquery.service
+# Not After=rnbooscquery: that unit waits for multi-user.target, which wants this
+# one, and systemd breaks the cycle by dropping this service at boot.
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 User=pi
