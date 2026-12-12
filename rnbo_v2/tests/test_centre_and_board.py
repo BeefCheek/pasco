@@ -1,6 +1,7 @@
 """The 9-zone layout (4 per patte + centre), the MPR121 baseline and the calibration."""
 
 import json
+import math
 import os
 import sys
 import unittest
@@ -83,11 +84,14 @@ class BaselineDrift(unittest.TestCase):
     def test_slow_drift_stays_silent(self):  # 20 counts over an hour
         self.assertLess(max(self.feed(lambda t: 400 - 20 * t / 3600, 3600)), 4)
 
-    def test_hand_is_held_for_two_minutes(self):
-        self.assertGreater(self.feed(lambda t: 340.0, 120)[-1], 55)
+    def test_hand_is_held_for_ten_minutes(self):  # a hand is never perfectly still
+        out = self.feed(lambda t: 340.0 + 5 * math.sin(t / 3), 600)
+        self.assertGreater(min(out[10:]), 50)
 
     def test_object_left_there_stops_sounding(self):
-        self.assertEqual(self.feed(lambda t: 340.0, 200)[-1], 0)
+        out = self.feed(lambda t: 340.0 + 2 * (int(t * 20) % 3 - 1), 60)  # jitter of 4, as measured
+        self.assertGreater(out[600], 50)
+        self.assertLess(out[-1], 5)
 
     def test_hand_present_at_start_recovers(self):
         out = self.feed(lambda t: 340.0 if t < 5 else 400.0 if t < 25 else 340.0, 30, first=340.0)

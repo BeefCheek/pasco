@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Capteurs pasco</title>
+<style>
+:root{--bg:#f6f7f7;--card:#fff;--ink:#17201f;--mut:#5d6a69;--line:#dde3e2;--acc:#0b7a75;--warn:#b54708}
+@media(prefers-color-scheme:dark){:root{--bg:#101514;--card:#19201f;--ink:#e8eeed;--mut:#98a6a4;--line:#2b3534;--acc:#4fc3bb;--warn:#f5a05a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif}
+main{max-width:860px;margin:auto;padding:14px}
+header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;position:sticky;top:0;background:var(--bg);padding:10px 0;z-index:1}
+h1{font-size:20px;margin:0;flex:1 1 auto}h2{font-size:14px;color:var(--mut);margin:16px 0 6px;font-weight:600}
+button{font:inherit;padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);cursor:pointer}
+#state{font-size:14px;color:var(--mut)}#state b{color:var(--ink)}
+.row{display:grid;grid-template-columns:92px 1fr 74px;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:6px}
+.row.jump{border-color:var(--warn)}.t{font-size:20px;font-weight:650}.n{font-size:13px;color:var(--mut)}
+canvas{width:100%;height:46px;display:block}.v{text-align:right;font-variant-numeric:tabular-nums}
+.v b{font-size:20px}.v span{display:block;font-size:12px;color:var(--mut)}.jump .v span{color:var(--warn);font-weight:600}
+p{color:var(--mut);font-size:14px;margin:4px 0}.free{opacity:.6}
+</style></head><body><main>
+<header><h1>Capteurs en direct</h1><span id="state">connexion…</span><button id="zero">Remettre à zéro</button></header>
+<p>Grand chiffre : force du signal depuis la remise à zéro (une main le fait monter). Écart : plus grand mouvement sur 20 s ; sans main, il doit rester sous 6.</p>
+<div id="rows"></div></main>
+<script>
+const N=800,hist=Array.from({length:12},()=>[]);let base=null,last=0,rows=[],ok=0;
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+async function init(){
+  rows=await(await fetch('/places')).json();const box=document.getElementById('rows');let g='';
+  for(const r of rows){
+    if(r.group!==g){g=r.group;const h=document.createElement('h2');h.textContent=g;box.append(h)}
+    const d=document.createElement('div');d.className='row'+(g==='Libres'?' free':'');
+    d.innerHTML='<div><div class="t"></div><div class="n"></div></div><canvas></canvas><div class="v"><b>0</b><span></span></div>';
+    d.querySelector('.t').textContent='Borne '+r.e;d.querySelector('.n').textContent=r.name;box.append(d);r.el=d}
+  poll();draw()}
+async function poll(){
+  try{const j=await(await fetch('/data?'+last)).json();
+    if(j.rows.length){if(j.rows[0][0]<=last)hist.forEach(h=>h.length=0);
+      for(const[s,v]of j.rows){last=s;v.forEach((x,i)=>{hist[i].push(x);if(hist[i].length>N)hist[i].shift()})}
+      if(!base)zero();ok=Date.now()}
+    const s=document.getElementById('state'),g=j.sound.gate;
+    if(Date.now()-ok>2000)s.textContent='le capteur ne répond pas';
+    else s.innerHTML=g===null?'RNBO ne répond pas':g>0?'Son : <b>ouvert</b>':'Son : <b>silence</b>';
+  }catch(e){document.getElementById('state').textContent='Pi injoignable'}
+  setTimeout(poll,100)}
+function zero(){base=hist.map(h=>{const a=h.slice(-20);return a.reduce((x,y)=>x+y,0)/(a.length||1)})}
+document.getElementById('zero').onclick=()=>{hist.forEach(h=>h.splice(0,Math.max(0,h.length-20)));zero()};
+function draw(){
+  const acc=css('--acc'),line=css('--line');
+  for(const r of rows){const h=hist[r.e];if(!h.length||!base)continue;
+    const lo=Math.min(...h),hi=Math.max(...h),now=h.slice(-4).reduce((a,b)=>a+b,0)/Math.min(4,h.length);
+    const c=r.el.querySelector('canvas'),k=devicePixelRatio||1,w=c.clientWidth*k,H=c.clientHeight*k;
+    if(c.width!==w|0||c.height!==H|0){c.width=w;c.height=H}
+    const x=c.getContext('2d');x.clearRect(0,0,w,H);
+    const span=Math.max(40,(hi-lo)*1.15),mid=(hi+lo)/2,y=v=>H/2+(v-mid)/span*H; // up = hand closer
+    x.strokeStyle=line;x.lineWidth=k;x.beginPath();x.moveTo(0,y(base[r.e]));x.lineTo(w,y(base[r.e]));x.stroke();
+    x.strokeStyle=acc;x.lineWidth=2*k;x.lineJoin='round';x.beginPath();
+    h.forEach((v,i)=>{const X=w-(h.length-1-i)*w/(N-1);i?x.lineTo(X,y(v)):x.moveTo(X,y(v))});x.stroke();
+    r.el.querySelector('b').textContent=Math.round(base[r.e]-now)||0;
+    r.el.querySelector('span').textContent='écart '+(hi-lo);r.el.classList.toggle('jump',hi-lo>6)}
+  requestAnimationFrame(draw)}
+init();
+</script></body></html>

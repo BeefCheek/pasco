@@ -104,7 +104,7 @@ class Baseline:
     """
 
     def __init__(self, first: list[float], quiet: float = 4.0, up_s: float = 2.0,
-                 drift_s: float = 60.0, stuck_s: float = 180.0, stuck_range: float = 3.0):
+                 drift_s: float = 60.0, stuck_s: float = 45.0, stuck_range: float = 6.0):
         self.base = [float(v) for v in first]
         self.quiet, self.up_s, self.drift_s = quiet, up_s, drift_s
         self.stuck_s, self.stuck_range = stuck_s, stuck_range
