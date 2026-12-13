@@ -77,6 +77,26 @@ class Centre(unittest.TestCase):
             self.assertEqual((p["g1_presence"], p["g2_presence"], p["g2_tail"], p["together"]),
                              (0, 0, 0, 0))
 
+    def test_curve_plays_light_touches_softly_and_rest_is_silent(self):
+        s = Settings(groups=[[0, 1, 2, 3], [5, 6, 7, 8]], centre=[4], cap=[100.0] * 12,
+                     deadband=[6.0] * 12, curve=2.0, centre_level=1.0)
+        tr = Trajectory(s)
+        light = firm = rest = None
+        for k in range(600):
+            raw = [3] * 12  # jitter at rest
+            if 120 <= k < 240:
+                raw[4] = 20  # a light touch: under any threshold
+            if 360 <= k < 480:
+                raw[4] = 90
+            p = tr.update(raw, k / 60)
+            light = p["g1_presence"] if k == 230 else light
+            firm = p["g1_presence"] if k == 470 else firm
+            rest = p["g1_presence"] if k == 100 else rest
+        self.assertEqual(rest, 0)
+        self.assertGreater(light, 0.01)
+        self.assertLess(light, 0.1)
+        self.assertGreater(firm, 0.5)
+
     def test_zone_in_two_places_is_refused(self):
         with self.assertRaises(ValueError):
             Settings.from_dict({"groups": [[0, 1], [2, 3]], "centre": [3]})

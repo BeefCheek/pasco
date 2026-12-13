@@ -63,6 +63,11 @@ class Settings:
     zone_smooth_s: float = 0.04      # per-zone smoothing time constant
     presence_on: float = 0.15        # a group becomes active above this
     presence_off: float = 0.08       # ...and inactive below this
+    # What the patch hears. None: nothing below presence_on (a threshold). A number:
+    # no threshold, presence ** curve, so a light touch plays softly (curve 2:
+    # half the signal gives 25 %); under curve_floor (-54 dB) it is 0: silent at rest.
+    curve: float | None = None
+    curve_floor: float = 0.002
     approach_smooth_s: float = 0.12
     approach_full: float = 1.0       # presence units per second that read as 1
     position_power: float = 2.0      # sharpens the centroid toward the closest zone
@@ -304,6 +309,9 @@ class Trajectory:
         """The presence the patch gets: exactly 0 until a hand is really there
         (presence_on), since anything above 0 opens the sound; then it fades to 0
         as the hand reaches presence_off."""
+        if self.s.curve:
+            v = g.presence ** self.s.curve
+            return v if v >= self.s.curve_floor else 0.0
         if not g.active:
             return 0.0
         off = self.s.presence_off
