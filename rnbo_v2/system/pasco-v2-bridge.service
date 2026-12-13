@@ -11,6 +11,9 @@ WorkingDirectory=/home/pi/pasco_v2/rnbo_v2
 ExecStartPre=/bin/sleep 5
 ExecStart=/usr/bin/python3 /home/pi/pasco_v2/rnbo_v2/bridge/bridge.py --mpr121 --pi
 Restart=always
+# However it stopped (crash, watchdog kill), close the sound at once, without
+# waiting for the restart.
+ExecStopPost=/usr/bin/python3 /home/pi/pasco_v2/rnbo_v2/bridge/bridge.py --pi --silence
 # The bridge says it is alive every 2 s; if it freezes, systemd restarts it.
 NotifyAccess=main
 WatchdogSec=10

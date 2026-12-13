@@ -217,7 +217,7 @@ def close_sound(out, tr: Trajectory):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description="multirémine -> trajectories -> RNBO params")
-    src = p.add_mutually_exclusive_group(required=True)
+    src = p.add_mutually_exclusive_group()
     src.add_argument("--serial", help="board serial device, e.g. /dev/ttyACM0")
     src.add_argument("--sim", choices=sorted(SCENARIO_LENGTH), help="fake hand scenario")
     src.add_argument("--mpr121", action="store_true", help="MPR121 on I2C (--i2c-bus, --i2c-address)")
@@ -229,9 +229,13 @@ def main(argv=None):
     p.add_argument("--port", type=int, help="OSC port (default: settings osc.max_port)")
     p.add_argument("--print", action="store_true", help="print the values, ~5 times a second")
     p.add_argument("--once", action="store_true", help="--sim: play the scenario once")
+    p.add_argument("--silence", action="store_true",
+                   help="send nobody-there to the patch and exit (systemd runs it when the bridge dies)")
     p.add_argument("--interactions", help="preset name, overrides settings.json (e.g. base)")
     p.add_argument("--composition", help="composition name, overrides settings.json (e.g. souffle)")
     args = p.parse_args(argv)
+    if not (args.silence or args.serial or args.sim or args.mpr121):
+        p.error("one of the arguments --serial --sim --mpr121 is required")
 
     settings, raw = load_settings(args.settings)
     osc = raw.get("osc", {})
@@ -254,6 +258,9 @@ def main(argv=None):
     keeper = DataRefs(out, composition.data_refs(plan, root), refs_prefix, qport)
 
     tr = Trajectory(settings)
+    if args.silence:
+        close_sound(out, tr)
+        return
     if args.serial:
         rows, what = serial_rows(args.serial, settings.num_zones), "serial " + args.serial
     elif args.mpr121:
