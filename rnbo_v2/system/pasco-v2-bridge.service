@@ -11,6 +11,9 @@ WorkingDirectory=/home/pi/pasco_v2/rnbo_v2
 ExecStartPre=/bin/sleep 5
 ExecStart=/usr/bin/python3 /home/pi/pasco_v2/rnbo_v2/bridge/bridge.py --mpr121 --pi
 Restart=always
+# The bridge says it is alive every 2 s; if it freezes, systemd restarts it.
+NotifyAccess=main
+WatchdogSec=10
 RestartSec=3
 
 [Install]

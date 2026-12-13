@@ -183,6 +183,30 @@ def load_settings(path: str) -> tuple[Settings, dict]:
     return Settings.from_dict(d.get("trajectory", {})), d
 
 
+class Watchdog:
+    """Tells systemd we are alive (WatchdogSec in the service). If the loop stops
+    (a read that never returns), systemd kills and restarts the bridge, and the
+    new one sends nobody-there at once. Does nothing outside systemd."""
+
+    def __init__(self, every: float = 2.0):
+        path = os.environ.get("NOTIFY_SOCKET", "")
+        self.addr = "\0" + path[1:] if path.startswith("@") else path
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) if path else None
+        self.every, self.last = every, -1e9
+
+    def notify(self, msg: str):
+        if self.sock:
+            try:
+                self.sock.sendto(msg.encode(), self.addr)
+            except OSError:
+                pass
+
+    def alive(self, now: float):
+        if now - self.last >= self.every:
+            self.last = now
+            self.notify("WATCHDOG=1")
+
+
 def close_sound(out, tr: Trajectory):
     """Nobody there any more, sent a few times as UDP can drop a message."""
     zeros = {k: 0.0 for k in tr.params()}
@@ -246,8 +270,11 @@ def main(argv=None):
     t_start = None
     # systemd stops us with SIGTERM: leave through the finally below.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    dog = Watchdog()
+    dog.notify("READY=1")
     try:
         for now, row in rows:
+            dog.alive(now)
             t_start = now if t_start is None else t_start
             if keeper.keep(now):
                 t_start = now  # sounds (re)loaded: send the slot gains and interactions again

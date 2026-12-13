@@ -20,6 +20,7 @@ from __future__ import annotations
 import ctypes
 import fcntl
 import os
+import sys
 import time
 
 I2C_SLAVE = 0x0703
@@ -130,28 +131,55 @@ class Baseline:
         return out
 
 
+def chip_ok(dev) -> bool:
+    """The chip still runs as set up. After a power glitch or a static shock it
+    can reset itself: stopped, every reading 0, which would read as hands on
+    every zone at once."""
+    return (dev._r(0x5E, 1)[0] & 0x0F) == 0x0C
+
+
 def mpr121_rows(num_zones: int, bus: int = 1, address: int = 0x5A, rate: float = 60.0,
-                settle_s: float = 1.0):
-    """Yields (time, row): per electrode, baseline minus filtered data (>= 0)."""
-    dev = MPR121(bus, address)
-    try:
-        time.sleep(0.1)
-        samples = []
-        t_end = time.monotonic() + settle_s
-        while time.monotonic() < t_end:
+                settle_s: float = 1.0, dev=None, check_s: float = 0.5,
+                clock=time.monotonic, sleep=time.sleep):
+    """Yields (time, row): per electrode, baseline minus filtered data (>= 0).
+
+    Checks the chip every check_s; if it has reset, sets it up again and takes a
+    new baseline, giving rows of 0 (nobody) meanwhile, so it never plays alone."""
+    dev = dev or MPR121(bus, address)
+    zeros = [0] * num_zones
+
+    def settle():
+        sleep(0.1)
+        samples, t_end = [], clock() + settle_s
+        while clock() < t_end:
             samples.append(dev.filtered())
-            time.sleep(1.0 / rate)
-        base = Baseline([sum(s[i] for s in samples) / len(samples) for i in range(12)])
-        last = time.monotonic()
+            sleep(1.0 / rate)
+        return Baseline([sum(s[i] for s in samples) / len(samples) for i in range(12)])
+
+    try:
+        base = settle()
+        last = next_check = clock()
         while True:
-            f, now = dev.filtered(), time.monotonic()
+            now = clock()
+            f = dev.filtered()
+            # A running chip never reads 0 (rest is about 700): check at once then,
+            # before such a row can play; otherwise every check_s.
+            if now >= next_check or min(f) == 0:
+                next_check = now + check_s
+                if not chip_ok(dev):
+                    print("mpr121: the chip reset itself: setting it up again", file=sys.stderr, flush=True)
+                    yield now, zeros
+                    dev._setup()
+                    base = settle()
+                    last = clock()
+                    yield last, zeros
+                    continue
             row = base.update(f, now, now - last)
             last = now
             yield now, [int(round(v)) for v in row[:num_zones]]
-            time.sleep(1.0 / rate)
+            sleep(1.0 / rate)
     finally:
         dev.close()
-
 
 if __name__ == "__main__":
     for _, r in mpr121_rows(12):

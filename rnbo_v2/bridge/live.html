@@ -2,8 +2,8 @@
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Capteurs pasco</title>
 <style>
-:root{--bg:#f6f7f7;--card:#fff;--ink:#17201f;--mut:#5d6a69;--line:#dde3e2;--acc:#0b7a75;--warn:#b54708}
-@media(prefers-color-scheme:dark){:root{--bg:#101514;--card:#19201f;--ink:#e8eeed;--mut:#98a6a4;--line:#2b3534;--acc:#4fc3bb;--warn:#f5a05a}}
+:root{--good:#1a7f37;--goodbg:#e6f4ea;--warnbg:#fdf0e1;--bad:#c62828;--badbg:#fde8e8;--bg:#f6f7f7;--card:#fff;--ink:#17201f;--mut:#5d6a69;--line:#dde3e2;--acc:#0b7a75;--warn:#b54708}
+@media(prefers-color-scheme:dark){:root{--good:#5fd38a;--goodbg:#15301f;--warnbg:#3a2814;--bad:#ff6b6b;--badbg:#3b1717;--bg:#101514;--card:#19201f;--ink:#e8eeed;--mut:#98a6a4;--line:#2b3534;--acc:#4fc3bb;--warn:#f5a05a}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif}
 main{max-width:860px;margin:auto;padding:14px}
 header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;position:sticky;top:0;background:var(--bg);padding:10px 0;z-index:1}
@@ -16,7 +16,7 @@ canvas{width:100%;height:46px;display:block}.v{text-align:right;font-variant-num
 .v b{font-size:20px}.v span{display:block;font-size:12px;color:var(--mut)}.jump .v span{color:var(--warn);font-weight:600}
 p{color:var(--mut);font-size:14px;margin:4px 0}
 #health{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}#health div{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:5px 10px;font-size:13px}
-#health b{font-size:15px;font-variant-numeric:tabular-nums}#health .bad{border-color:var(--warn);color:var(--warn)}.free{opacity:.6}
+#health b{font-size:15px;font-variant-numeric:tabular-nums}#health .ok{border-color:var(--good);background:var(--goodbg)}#health .ok b{color:var(--good)}#health .warn{border-color:var(--warn);background:var(--warnbg)}#health .warn b{color:var(--warn)}#health .bad{border-color:var(--bad);background:var(--badbg)}#health .bad b{color:var(--bad)}.free{opacity:.6}
 </style></head><body><main>
 <header><h1>Capteurs en direct</h1><span id="state">connexion…</span><button id="zero">Remettre à zéro</button></header>
 <div id="health"></div>
@@ -63,15 +63,16 @@ const SVC={'rnbooscquery':'RNBO','pasco-v2-bridge':'pont','pasco-v2-health':'sur
 async function health(){
   const box=document.getElementById('health');let h;
   try{h=await(await fetch('/health')).json()}catch(e){box.innerHTML='<div class="bad">santé : Pi injoignable</div>';return setTimeout(health,5000)}
-  const c=[],add=(label,val,bad)=>c.push([label,val,bad]),f=(x,d=0)=>x==null?'?':x.toFixed(d);
-  add('Température',f(h.temp,1)+' °C',h.temp==null||h.temp>75);
-  const t=h.throttled;add('Alimentation',t==null?'?':t&0xF?'insuffisante':t&0xF0000?'a manqué':'OK',t==null||t!==0);
-  add('Charge',f(h.load,2),h.load>3);add('Mémoire',f(h.mem)+' %',h.mem>85);add('Disque',f(h.disk)+' %',h.disk>90);
-  add('Son (CPU)',f(h.dsp,1)+' %',h.dsp==null||h.dsp>60);add('Coupures son',h.xruns??'?',h.xruns==null||h.xruns>0);
+  // state: 'ok' green, 'warn' orange, 'bad' red, '' neutral
+  const c=[],add=(label,val,st)=>c.push([label,val,st===true?'bad':st===false?'ok':st]),f=(x,d=0)=>x==null?'?':x.toFixed(d);
+  add('Température',f(h.temp,1)+' °C',h.temp==null||h.temp>80?'bad':h.temp>70?'warn':'ok');
+  const t=h.throttled;add('Alimentation',t==null?'?':t&0xF?'insuffisante':t&0xF0000?'a manqué':'OK',t==null||t&0xF?'bad':t?'warn':'ok');
+  add('Charge',f(h.load,2),h.load>3?'bad':h.load>1.5?'warn':'ok');add('Mémoire',f(h.mem)+' %',h.mem>85);add('Disque',f(h.disk)+' %',h.disk>90);
+  add('Son (CPU)',f(h.dsp,1)+' %',h.dsp==null||h.dsp>60?'bad':h.dsp>35?'warn':'ok');add('Coupures son',h.xruns??'?',h.xruns==null||h.xruns>20?'bad':h.xruns>0?'warn':'ok');
   add('Tailscale',h.tailscale?'OK':'coupé',!h.tailscale);
-  const up=h.uptime;add('Allumée depuis',up==null?'?':up<3600?Math.round(up/60)+' min':up<172800?(up/3600).toFixed(1)+' h':Math.round(up/86400)+' j',false);
-  for(const[s,n]of Object.entries(SVC)){const v=h.services[s];add(n,v==='active'?'OK':s==='pasco-v2-ir'&&v==='activating'?'attend le récepteur':v||'?',v!=='active'&&!(s==='pasco-v2-ir'&&v==='activating'))}
-  box.replaceChildren(...c.map(([l,v,b])=>{const d=document.createElement('div');if(b)d.className='bad';d.append(l+' ');const x=document.createElement('b');x.textContent=v;d.append(x);return d}));
+  const up=h.uptime;add('Allumée depuis',up==null?'?':up<3600?Math.round(up/60)+' min':up<172800?(up/3600).toFixed(1)+' h':Math.round(up/86400)+' j','');
+  for(const[s,n]of Object.entries(SVC)){const v=h.services[s];add(n,v==='active'?'OK':s==='pasco-v2-ir'&&v==='activating'?'attend le récepteur':v||'?',v==='active'?'ok':s==='pasco-v2-ir'&&v==='activating'?'':'bad')}
+  box.replaceChildren(...c.map(([l,v,b])=>{const d=document.createElement('div');if(b)d.className=b;d.append(l+' ');const x=document.createElement('b');x.textContent=v;d.append(x);return d}));
   setTimeout(health,5000)}
 init();health();
 </script></body></html>
