@@ -13,6 +13,8 @@ import collections
 import fcntl
 import json
 import os
+import shutil
+import subprocess
 import threading
 import time
 import urllib.request
@@ -86,6 +88,48 @@ def sound_forever():
         time.sleep(0.25)
 
 
+SERVICES = ("rnbooscquery", "pasco-v2-bridge", "pasco-v2-health", "pasco-v2-ir")
+
+
+def health() -> dict:
+    """The Pi's state for the page's health strip; anything unreadable is None."""
+    def run(*cmd):
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=3).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+
+    def rnbo(path):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:5678/rnbo/jack/info/{path}", timeout=1) as r:
+                return json.load(r)["VALUE"]
+        except (OSError, ValueError, KeyError):
+            return None
+    h: dict = {}
+    try:
+        with open("/sys/class/thermal/thermal_zone0/temp") as f:
+            h["temp"] = int(f.read()) / 1000
+    except (OSError, ValueError):
+        h["temp"] = None
+    t = run("vcgencmd", "get_throttled").partition("=")[2]
+    h["throttled"] = int(t, 16) if t else None  # bits 0-3 now, 16-19 since boot
+    h["load"] = os.getloadavg()[0]
+    try:
+        with open("/proc/meminfo") as f:
+            m = {l.split(":")[0]: int(l.split()[1]) for l in f}
+        h["mem"] = 100 * (1 - m["MemAvailable"] / m["MemTotal"])
+        with open("/proc/uptime") as f:
+            h["uptime"] = float(f.read().split()[0])
+    except (OSError, KeyError, ValueError):
+        h["mem"] = h["uptime"] = None
+    du = shutil.disk_usage("/")
+    h["disk"] = 100 * du.used / du.total
+    h["dsp"], h["xruns"] = rnbo("cpu_load"), rnbo("xrun_count")
+    h["tailscale"] = run("tailscale", "ip", "-4") or None
+    h["services"] = {s: run("systemctl", "is-active", s) for s in SERVICES}
+    return h
+
+
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
         path, _, query = self.path.partition("?")
@@ -94,6 +138,8 @@ class Page(BaseHTTPRequestHandler):
                 return self._send(f.read(), "text/html; charset=utf-8")
         if path == "/places":
             return self._send(json.dumps(places()).encode(), "application/json")
+        if path == "/health":
+            return self._send(json.dumps(health()).encode(), "application/json")
         if path == "/data":
             since = int(query) if query.isdigit() else 0
             rows = list(samples)

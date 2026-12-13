@@ -14,9 +14,12 @@ button{font:inherit;padding:8px 14px;border:1px solid var(--line);border-radius:
 .row.jump{border-color:var(--warn)}.t{font-size:20px;font-weight:650}.n{font-size:13px;color:var(--mut)}
 canvas{width:100%;height:46px;display:block}.v{text-align:right;font-variant-numeric:tabular-nums}
 .v b{font-size:20px}.v span{display:block;font-size:12px;color:var(--mut)}.jump .v span{color:var(--warn);font-weight:600}
-p{color:var(--mut);font-size:14px;margin:4px 0}.free{opacity:.6}
+p{color:var(--mut);font-size:14px;margin:4px 0}
+#health{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}#health div{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:5px 10px;font-size:13px}
+#health b{font-size:15px;font-variant-numeric:tabular-nums}#health .bad{border-color:var(--warn);color:var(--warn)}.free{opacity:.6}
 </style></head><body><main>
 <header><h1>Capteurs en direct</h1><span id="state">connexion…</span><button id="zero">Remettre à zéro</button></header>
+<div id="health"></div>
 <p>Grand chiffre : force du signal depuis la remise à zéro (une main le fait monter). Écart : plus grand mouvement sur 20 s ; sans main, il doit rester sous 6.</p>
 <div id="rows"></div></main>
 <script>
@@ -56,5 +59,19 @@ function draw(){
     r.el.querySelector('b').textContent=Math.round(base[r.e]-now)||0;
     r.el.querySelector('span').textContent='écart '+(hi-lo);r.el.classList.toggle('jump',hi-lo>6)}
   requestAnimationFrame(draw)}
-init();
+const SVC={'rnbooscquery':'RNBO','pasco-v2-bridge':'pont','pasco-v2-health':'surveillance','pasco-v2-ir':'télécommande'};
+async function health(){
+  const box=document.getElementById('health');let h;
+  try{h=await(await fetch('/health')).json()}catch(e){box.innerHTML='<div class="bad">santé : Pi injoignable</div>';return setTimeout(health,5000)}
+  const c=[],add=(label,val,bad)=>c.push([label,val,bad]),f=(x,d=0)=>x==null?'?':x.toFixed(d);
+  add('Température',f(h.temp,1)+' °C',h.temp==null||h.temp>75);
+  const t=h.throttled;add('Alimentation',t==null?'?':t&0xF?'insuffisante':t&0xF0000?'a manqué':'OK',t==null||t!==0);
+  add('Charge',f(h.load,2),h.load>3);add('Mémoire',f(h.mem)+' %',h.mem>85);add('Disque',f(h.disk)+' %',h.disk>90);
+  add('Son (CPU)',f(h.dsp,1)+' %',h.dsp==null||h.dsp>60);add('Coupures son',h.xruns??'?',h.xruns==null||h.xruns>0);
+  add('Tailscale',h.tailscale?'OK':'coupé',!h.tailscale);
+  const up=h.uptime;add('Allumée depuis',up==null?'?':up<3600?Math.round(up/60)+' min':up<172800?(up/3600).toFixed(1)+' h':Math.round(up/86400)+' j',false);
+  for(const[s,n]of Object.entries(SVC)){const v=h.services[s];add(n,v==='active'?'OK':s==='pasco-v2-ir'&&v==='activating'?'attend le récepteur':v||'?',v!=='active'&&!(s==='pasco-v2-ir'&&v==='activating'))}
+  box.replaceChildren(...c.map(([l,v,b])=>{const d=document.createElement('div');if(b)d.className='bad';d.append(l+' ');const x=document.createElement('b');x.textContent=v;d.append(x);return d}));
+  setTimeout(health,5000)}
+init();health();
 </script></body></html>
