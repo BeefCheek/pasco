@@ -55,6 +55,7 @@ class Settings:
     )
     centre: list[int] = field(default_factory=list)  # between the pattes, in neither
     centre_level: float = 0.85       # how strongly the centre wakes each patte
+    centre_together: float = 1.0     # how much of the two-hand accent it opens (1 = as two hands)
     ignored_zones: list[int] = field(default_factory=list)
     cap: list[float] = field(default_factory=lambda: [250.0] * 12)
     deadband: list[float] = field(default_factory=lambda: [6.0] * 12)
@@ -183,9 +184,8 @@ class Trajectory:
         n_active = sum(1 for g in self.groups if g.active)
         if n_active or self.centre.active:
             self._last_any_t = t
-        both = n_active >= 2 or self.centre.active
-        self.together = _ema(self.together, 1.0 if both else 0.0,
-                             dt, s.together_smooth_s) if dt else float(both)
+        target = 1.0 if n_active >= 2 else s.centre_together if self.centre.active else 0.0
+        self.together = _ema(self.together, target, dt, s.together_smooth_s) if dt else target
         self.idle = _clamp((t - self._last_any_t) / s.idle_full_s, 0.0, 1.0)
         return self.params()
 

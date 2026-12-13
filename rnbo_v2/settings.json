@@ -19,6 +19,8 @@
     "centre": [
       7
     ],
+    "centre_level": 0.6,
+    "centre_together": 0.5,
     "ignored_zones": [
       0,
       1,

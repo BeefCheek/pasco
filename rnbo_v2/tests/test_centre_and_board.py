@@ -44,6 +44,15 @@ class Centre(unittest.TestCase):
         self.assertGreater(p["together"], 0.9)
         self.assertEqual((p["mirror"], p["handover"], p["distance"]), (0, 0, 0))
 
+    def test_centre_mix_is_set_by_the_settings(self):
+        s = Settings(groups=[[0, 1, 2, 3], [5, 6, 7, 8]], centre=[4],
+                     centre_level=0.5, centre_together=0.4)
+        tr = Trajectory(s)
+        for k in range(300):
+            p = tr.update(frame(scenario_hands("centre", k / 60), s.groups + [s.centre]), k / 60)
+        self.assertAlmostEqual(p["together"], 0.4, places=2)
+        self.assertLess(p["g1_presence"], 0.5)
+
     def test_leaves_a_trace_then_silence(self):
         s = play(lambda t: scenario_hands("centre", t), 16)
         self.assertGreater(at(s, 6.5)["g1_tail"], 0.5)
