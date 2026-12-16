@@ -10,13 +10,18 @@
 
 constexpr uint8_t IR_PIN = 3;
 
-// From Zoe's remote (NEC, address 0x0); mute is still to be learned.
+// Read from pasco's remote (NEC, address 0x0); volume is the same as Zoe's.
 constexpr uint8_t CMD_VOL_UP = 0x13;
 constexpr uint8_t CMD_VOL_DOWN = 0x14;
-constexpr uint8_t CMD_MUTE = 0x00;
+constexpr uint8_t CMD_MUTE = 0x15;
 
 constexpr unsigned long MIN_INTERVAL_MS = 120;  // held button: about 8 steps a second
 unsigned long lastSendMs = 0;
+
+// A held button sometimes arrives as new presses: mute counts once until it has
+// been quiet this long, or the sound would flicker.
+constexpr unsigned long MUTE_QUIET_MS = 350;
+unsigned long lastMuteMs = 0;
 
 void setup() {
     Serial.begin(115200);
@@ -50,13 +55,17 @@ void loop() {
     if (data.protocol == UNKNOWN || data.command == 0x00) return;  // noise
 
     const unsigned long now = millis();
+    if (data.command == CMD_MUTE) {
+        const bool press = !repeat && now - lastMuteMs >= MUTE_QUIET_MS;
+        lastMuteMs = now;
+        if (press) Consumer.write(MEDIA_VOLUME_MUTE);
+        return;
+    }
     if (now - lastSendMs < MIN_INTERVAL_MS) return;
     if (data.command == CMD_VOL_UP) {
         Consumer.write(MEDIA_VOLUME_UP);
     } else if (data.command == CMD_VOL_DOWN) {
         Consumer.write(MEDIA_VOLUME_DOWN);
-    } else if (data.command == CMD_MUTE && !repeat) {  // held mute must not flicker
-        Consumer.write(MEDIA_VOLUME_MUTE);
     } else {
         return;
     }
