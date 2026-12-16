@@ -79,6 +79,7 @@
     }
   },
   "composition": "souffle",
+  "headroom_db": 6,
   "sounds_dir": [
     "sounds/prop",
     "~/Downloads/PASCO/SON NICO PASCODAD/PROP SON PASCO"

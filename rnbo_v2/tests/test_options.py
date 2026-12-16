@@ -136,7 +136,14 @@ class Compositions(unittest.TestCase):
 
     def test_gain_db_becomes_linear(self):
         p = self.c.as_params(self.c.slot_plan(self.s, "cristal"))
-        self.assertAlmostEqual(p["bed_gain"], 10 ** (-4 / 20), places=3)
+        db = -4 - self.s["headroom_db"]  # given back after the patch by eq/eq.txt
+        self.assertAlmostEqual(p["bed_gain"], 10 ** (db / 20), places=3)
+
+    def test_the_eq_gives_back_the_headroom(self):
+        eq = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "eq", "eq.txt")
+        with open(eq) as f:
+            gain = [float(l.split()[1]) for l in f if l.startswith("gain ")]
+        self.assertEqual(gain, [self.s["headroom_db"]])
 
     def test_unknown_composition_is_refused(self):
         with self.assertRaises(ValueError):

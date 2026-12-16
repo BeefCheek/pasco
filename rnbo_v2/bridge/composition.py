@@ -42,6 +42,9 @@ def slot_plan(settings: dict, name: str | None = None) -> dict:
     comps = settings.get("compositions", {})
     if name not in comps:
         raise ValueError(f"unknown composition {name!r}, choose from {', '.join(comps)}")
+    # Every layer lower, so loud bubbles stay clear of the patch's soft clip;
+    # eq/eq.txt gives the level back after it.
+    headroom = float(settings.get("headroom_db", 0.0))
     slots: dict[str, dict | None] = {s: None for s in SLOTS}
     for layer in comps[name]["layers"]:
         s = _slot_of(layer)
@@ -49,7 +52,7 @@ def slot_plan(settings: dict, name: str | None = None) -> dict:
             raise ValueError(f"composition {name!r}: two layers in slot {s}")
         slots[s] = {
             "file": os.path.basename(layer["file"]),
-            "gain_db": float(layer.get("gain_db", 0.0)),
+            "gain_db": float(layer.get("gain_db", 0.0)) - headroom,
             "pan": float(layer.get("pan", 0.5)),
         }
     return {"composition": name, "slots": slots}

@@ -1,0 +1,16 @@
+[Unit]
+Description=pasco v2 EQ: one-speaker mono and anti-rattle, between RNBO and the sound card
+# Not After=rnbooscquery: ordering cycle at boot, see pasco-v2-bridge.service
+StartLimitIntervalSec=0
+
+[Service]
+User=pi
+ExecStart=/home/pi/pasco_v2/rnbo_v2/eq/jeq /home/pi/pasco_v2/rnbo_v2/eq/eq.txt
+LimitRTPRIO=infinity
+LimitMEMLOCK=infinity
+# RNBO not up yet, or restarted: it exits; try again.
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
