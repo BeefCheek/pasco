@@ -24,21 +24,30 @@ void setup() {
     Consumer.begin();
 }
 
+// Never wait for a reader: on the Pi nobody opens the serial port.
+bool canPrint() { return Serial && Serial.availableForWrite() > 40; }
+
 void loop() {
+    static unsigned long lastIdleMs = 0;
+    if (millis() - lastIdleMs >= 5000) {  // at rest a powered receiver holds the pin HIGH
+        lastIdleMs = millis();
+        if (canPrint()) Serial.println(digitalRead(IR_PIN) ? F("pin HIGH") : F("pin LOW"));
+    }
     if (!IrReceiver.decode()) return;
     const auto data = IrReceiver.decodedIRData;
     IrReceiver.resume();
-    if (data.protocol == UNKNOWN || data.command == 0x00) return;  // noise
 
     const bool repeat = data.flags & IRDATA_FLAGS_IS_REPEAT;
-    // Never wait for a reader: on the Pi nobody opens the serial port.
-    if (Serial && Serial.availableForWrite() > 40) {
-        Serial.print(F("address=0x"));
+    if (canPrint()) {
+        Serial.print(F("p="));
+        Serial.print(data.protocol);
+        Serial.print(F(" a=0x"));
         Serial.print(data.address, HEX);
         Serial.print(F(" command=0x"));
         Serial.print(data.command, HEX);
         Serial.println(repeat ? F(" (held)") : F(""));
     }
+    if (data.protocol == UNKNOWN || data.command == 0x00) return;  // noise
 
     const unsigned long now = millis();
     if (now - lastSendMs < MIN_INTERVAL_MS) return;
