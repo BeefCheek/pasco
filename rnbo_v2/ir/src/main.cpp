@@ -1,0 +1,55 @@
+// IR remote -> USB media keys, for an Arduino Leonardo (adapted from sculptures_zoe/IR).
+//
+//   IR receiver S -> pin 3,  + -> 5V,  - -> GND
+//
+// To learn a remote: pio device monitor, press each button, copy its command=0x..
+// below, then flash again. 0x00 = not used.
+#include <Arduino.h>
+#include <HID-Project.h>
+#include <IRremote.hpp>
+
+constexpr uint8_t IR_PIN = 3;
+
+// From Zoe's remote (NEC, address 0x0); mute is still to be learned.
+constexpr uint8_t CMD_VOL_UP = 0x13;
+constexpr uint8_t CMD_VOL_DOWN = 0x14;
+constexpr uint8_t CMD_MUTE = 0x00;
+
+constexpr unsigned long MIN_INTERVAL_MS = 120;  // held button: about 8 steps a second
+unsigned long lastSendMs = 0;
+
+void setup() {
+    Serial.begin(115200);
+    IrReceiver.begin(IR_PIN, LED_BUILTIN, true);  // the LED blinks on any IR signal
+    Consumer.begin();
+}
+
+void loop() {
+    if (!IrReceiver.decode()) return;
+    const auto data = IrReceiver.decodedIRData;
+    IrReceiver.resume();
+    if (data.protocol == UNKNOWN || data.command == 0x00) return;  // noise
+
+    const bool repeat = data.flags & IRDATA_FLAGS_IS_REPEAT;
+    // Never wait for a reader: on the Pi nobody opens the serial port.
+    if (Serial && Serial.availableForWrite() > 40) {
+        Serial.print(F("address=0x"));
+        Serial.print(data.address, HEX);
+        Serial.print(F(" command=0x"));
+        Serial.print(data.command, HEX);
+        Serial.println(repeat ? F(" (held)") : F(""));
+    }
+
+    const unsigned long now = millis();
+    if (now - lastSendMs < MIN_INTERVAL_MS) return;
+    if (data.command == CMD_VOL_UP) {
+        Consumer.write(MEDIA_VOLUME_UP);
+    } else if (data.command == CMD_VOL_DOWN) {
+        Consumer.write(MEDIA_VOLUME_DOWN);
+    } else if (data.command == CMD_MUTE && !repeat) {  // held mute must not flicker
+        Consumer.write(MEDIA_VOLUME_MUTE);
+    } else {
+        return;
+    }
+    lastSendMs = now;
+}
