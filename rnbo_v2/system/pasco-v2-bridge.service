@@ -2,8 +2,7 @@
 Description=pasco v2 bridge: MPR121 -> trajectories -> RNBO runner
 # Not After=rnbooscquery: that unit waits for multi-user.target, which wants this
 # one, and systemd breaks the cycle by dropping this service at boot.
-After=network-online.target
-Wants=network-online.target
+# Nor the network: the sculpture must start just as fast where there is none.
 
 [Service]
 User=pi
